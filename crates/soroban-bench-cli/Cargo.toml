@@ -5,6 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "README.md"
 description = "CLI tool for continuous macro-benchmarking and rent simulation on Soroban"
 
 [[bin]]
@@ -12,7 +13,7 @@ name = "soroban-bench"
 path = "src/main.rs"
 
 [dependencies]
-soroban-bench-core = { path = "../soroban-bench-core", version = "0.1.0" }
+soroban-bench-core = { path = "../soroban-bench-core", version = "0.5.0" }
 clap.workspace = true
 colored.workspace = true
 anyhow.workspace = true

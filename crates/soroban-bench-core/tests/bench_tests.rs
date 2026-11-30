@@ -217,3 +217,35 @@ fn test_benchmark_history_store() {
 
     let _ = std::fs::remove_file(tmp_dir);
 }
+
+#[test]
+fn test_storage_rent_arbitrary_days() {
+    let calc = StorageRentCalculator::default();
+    let rent_10d = calc.project_rent_for_days(1_024, StorageTier::Persistent, 10);
+    let rent_20d = calc.project_rent_for_days(1_024, StorageTier::Persistent, 20);
+    let rent_180d = calc.project_rent_for_days(1_024, StorageTier::Persistent, 180);
+
+    assert!(rent_20d > rent_10d);
+    assert_eq!(rent_20d, rent_10d * 2);
+    assert!(rent_180d > rent_20d);
+
+    // Temporary storage tier has 0.5x multiplier relative to persistent (within rounding)
+    let rent_temp_180d = calc.project_rent_for_days(1_024, StorageTier::Temporary, 180);
+    assert!((rent_temp_180d - rent_180d / 2).abs() <= 1);
+}
+
+#[test]
+fn test_protocol_restoration_comparison() {
+    let calc = StorageRentCalculator::default();
+    let r20 = calc.project_restoration(2_048, ProtocolVersion::Protocol20);
+    let r21 = calc.project_restoration(2_048, ProtocolVersion::Protocol21);
+    let r22 = calc.project_restoration(2_048, ProtocolVersion::Protocol22);
+
+    assert_eq!(r20.protocol, ProtocolVersion::Protocol20);
+    assert_eq!(r21.protocol, ProtocolVersion::Protocol21);
+    assert_eq!(r22.protocol, ProtocolVersion::Protocol22);
+
+    // Protocol 22 has optimized lower fees compared to Protocol 20 & 21
+    assert!(r22.total_fee_stroops < r21.total_fee_stroops);
+    assert!(r21.total_fee_stroops < r20.total_fee_stroops);
+}

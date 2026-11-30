@@ -104,6 +104,18 @@ impl StorageRentCalculator {
         }
     }
 
+    /// Calculate rent projection for an arbitrary number of days.
+    pub fn project_rent_for_days(&self, entry_bytes: usize, tier: StorageTier, days: u32) -> i64 {
+        let ledgers_per_day = 17_280.0;
+        let ledgers = days as f64 * ledgers_per_day;
+        let multiplier = match tier {
+            StorageTier::Temporary => 0.5,
+            StorageTier::Instance => 1.0,
+            StorageTier::Persistent => 1.0,
+        };
+        (entry_bytes as f64 * ledgers * self.fee_per_byte_per_ledger * multiplier).ceil() as i64
+    }
+
     /// Calculate restoration fee projection for restoring archived state back into active ledger.
     pub fn project_restoration(
         &self,

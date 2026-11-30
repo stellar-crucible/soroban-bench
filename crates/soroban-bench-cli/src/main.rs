@@ -69,6 +69,10 @@ enum Commands {
         #[arg(long, default_value_t = 50_000)]
         ttl: u32,
 
+        /// Custom retention duration in days
+        #[arg(long)]
+        days: Option<u32>,
+
         /// Stellar protocol version (20, 21, or 22)
         #[arg(long, default_value_t = 21)]
         protocol: u32,
@@ -161,6 +165,7 @@ fn main() -> Result<()> {
             bytes,
             tier,
             ttl,
+            days,
             protocol,
         } => {
             let storage_tier = match tier.to_lowercase().as_str() {
@@ -200,6 +205,14 @@ fn main() -> Result<()> {
                 "   • 365 Days:         {} stroops",
                 proj.rent_365_days_stroops.to_string().yellow()
             );
+            if let Some(custom_days) = days {
+                let custom_rent = calc.project_rent_for_days(bytes, storage_tier, custom_days);
+                println!(
+                    "   • {} Days (Custom):  {} stroops",
+                    custom_days,
+                    custom_rent.to_string().cyan().bold()
+                );
+            }
             println!();
             println!(
                 "{}",

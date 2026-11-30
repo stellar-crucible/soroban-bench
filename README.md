@@ -234,3 +234,7 @@ jobs:
       - name: Compare with baseline
         run: ./target/release/soroban-bench diff --baseline .benchmarks/baseline.json --current pr_metrics.json --threshold 5.0
 ```
+
+### Complete Crucible Triad CI Pipeline
+
+For full quality gating combining static analysis, property tests, and gas profiling in a single CI job, see the [Crucible Triad CI Workflow Guide](docs/src/triad-tutorial.md#step-6-complete-turnkey-ci-workflow-githubworkflowscrucible-triadyml).

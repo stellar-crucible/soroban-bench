@@ -5,6 +5,14 @@ All notable changes to `soroban-bench` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-11-24
+
+### Added
+- **PR Markdown Diff Formatting (`--format markdown`)**: Formats benchmark regression diffs into GitHub PR comment tables for CI automation bots (closes #5).
+- Multi-step aggregated metrics parsing and baseline comparison.
+- **Drips Wave & Community Infrastructure**: Added `.github/FUNDING.yml` pointing to Drips Stellar Wave, `.github/CODEOWNERS`, `.github/dependabot.yml`, `.github/PULL_REQUEST_TEMPLATE.md`, and `.github/ISSUE_TEMPLATE/`.
+- **Crate-Level Documentation**: Comprehensive crate-level `README.md` manifests for `soroban-bench-core` and `soroban-bench-cli` for crates.io publishing.
+
 ## [0.4.0] - 2026-11-24
 
 ### Added
