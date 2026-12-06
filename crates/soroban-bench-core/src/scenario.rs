@@ -1,6 +1,7 @@
 use crate::metrics::BenchmarkMetrics;
 use crate::profiler::ContractGasNode;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// High-level macro benchmark scenario configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -141,8 +142,75 @@ impl BenchmarkScenario {
         toml::from_str(content)
     }
 
+    /// Report all missing or invalid step settings without running the scenario.
+    pub fn validate(&self) -> Result<(), Vec<String>> {
+        let mut problems = Vec::new();
+        let mut names = HashSet::new();
+        if self.steps.is_empty() {
+            problems.push("scenario must contain at least one step".to_string());
+        }
+        for (index, step) in self.steps.iter().enumerate() {
+            let number = index + 1;
+            let name = step.name.trim();
+            if name.is_empty() {
+                problems.push(format!("step {number}: name must not be empty"));
+            } else if !names.insert(name) {
+                problems.push(format!("step {number}: duplicate step name {name:?}"));
+            }
+            if step.contract_method.trim().is_empty() {
+                problems.push(format!("step {number}: contract_method must not be empty"));
+            }
+            if step.iterations == 0 {
+                problems.push(format!(
+                    "step {number}: iterations must be greater than zero"
+                ));
+            }
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(problems)
+        }
+    }
     /// Serialize a scenario to TOML format.
     pub fn to_toml(&self) -> Result<String, toml::ser::Error> {
         toml::to_string_pretty(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BenchmarkScenario;
+
+    #[test]
+    fn validate_reports_all_step_errors() {
+        let scenario = BenchmarkScenario::from_toml(
+            r#"
+name = "example"
+description = ""
+[[steps]]
+name = "step"
+contract_method = ""
+iterations = 0
+[[steps]]
+name = "step"
+contract_method = "get_value"
+iterations = 1
+"#,
+        )
+        .unwrap();
+        let problems = scenario.validate().unwrap_err();
+        assert_eq!(problems.len(), 3);
+        assert!(problems[0].contains("contract_method"));
+        assert!(problems[1].contains("iterations"));
+        assert!(problems[2].contains("duplicate step name"));
+    }
+
+    #[test]
+    fn validate_rejects_empty_scenario() {
+        let scenario =
+            BenchmarkScenario::from_toml("name = \"example\"\ndescription = \"\"\nsteps = []")
+                .unwrap();
+        assert_eq!(scenario.validate().unwrap_err().len(), 1);
     }
 }

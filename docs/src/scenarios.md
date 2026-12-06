@@ -46,3 +46,11 @@ Simulate how scenarios behave during ledger fee surges and concurrent invocation
 ```bash
 soroban-bench simulate scenarios/dex_stress.toml --multiplier 10.0 --concurrency 50
 ```
+
+
+## Validate scenario files
+
+Run `soroban-bench validate examples/scenarios/` to check the TOML files in a
+directory, or pass the path to one scenario file. The command reports malformed
+TOML and invalid step settings without running benchmarks. It exits with a
+non-zero status if a file cannot be read or fails validation.

@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use colored::Colorize;
 use soroban_bench_core::{
@@ -6,7 +6,7 @@ use soroban_bench_core::{
     BenchmarkScenario, ContractGasNode, HotLoopDetector, NetworkCongestionProfile, ProtocolVersion,
     StepResult, StorageRentCalculator, StorageTier,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
 #[command(
@@ -21,6 +21,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Validate a scenario TOML file or every TOML file in a directory
+    Validate {
+        /// Path to the file or directory to validate
+        path: PathBuf,
+    },
+
     /// Execute a benchmark scenario against smart contracts
     Run {
         /// Path to scenario TOML file
@@ -193,6 +199,46 @@ fn print_gas_node(node: &ContractGasNode, root_total: u64) {
     }
 }
 
+fn validate_scenarios(path: &Path) -> Result<()> {
+    let files = if path.is_dir() {
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(path).with_context(|| format!("read {}", path.display()))? {
+            let entry = entry?;
+            if entry.file_type()?.is_file()
+                && entry.path().extension().is_some_and(|ext| ext == "toml")
+            {
+                files.push(entry.path());
+            }
+        }
+        files.sort();
+        if files.is_empty() {
+            anyhow::bail!("{} contains no TOML scenario files", path.display());
+        }
+        files
+    } else {
+        vec![path.to_path_buf()]
+    };
+
+    let mut failures = Vec::new();
+    for file in files {
+        let result = (|| -> Result<()> {
+            let scenario = BenchmarkScenario::from_toml(&std::fs::read_to_string(&file)?)?;
+            if let Err(problems) = scenario.validate() {
+                anyhow::bail!("{}", problems.join("; "));
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => println!("Valid: {}", file.display()),
+            Err(error) => failures.push(format!("{}: {error}", file.display())),
+        }
+    }
+    if !failures.is_empty() {
+        anyhow::bail!("{}", failures.join("\n"));
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     run_cli(cli)
@@ -200,6 +246,7 @@ fn main() -> Result<()> {
 
 fn run_cli(cli: Cli) -> Result<()> {
     match cli.command {
+        Commands::Validate { path } => validate_scenarios(&path)?,
         Commands::Rent {
             bytes,
             tier,
@@ -714,6 +761,16 @@ mod tests {
             .parent()
             .unwrap()
             .to_path_buf()
+    }
+
+    #[test]
+    fn validate_accepts_example_file_and_directory() {
+        let dir = workspace_root().join("examples/scenarios");
+        for path in [&dir, &dir.join("liquidity_pool.toml")] {
+            let cli = Cli::try_parse_from(["soroban-bench", "validate", path.to_str().unwrap()])
+                .expect("validate subcommand is available");
+            run_cli(cli).expect("shipped scenarios are valid");
+        }
     }
 
     #[test]
