@@ -1,6 +1,6 @@
 # soroban-bench-cli
 
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](../../LICENSE)
 
 Command-line interface for **Soroban Bench**, the continuous macro-benchmarking, gas call-tree profiler, and storage rent simulator for [Soroban](https://developers.stellar.org/docs/smart-contracts) smart contracts on the Stellar network.
 
@@ -78,4 +78,4 @@ soroban-bench history scenarios/liquidity_pool.toml
 
 ## License
 
-Licensed under either of Apache License, Version 2.0 or MIT license at your option.
+Licensed under the Apache License, Version 2.0. See [LICENSE](../../LICENSE) for details.

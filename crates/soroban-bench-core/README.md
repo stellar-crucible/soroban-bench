@@ -1,7 +1,7 @@
 # soroban-bench-core
 
 [![Docs](https://docs.rs/soroban-bench-core/badge.svg)](https://docs.rs/soroban-bench-core)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](../../LICENSE)
 
 Core macro-benchmarking, gas call-tree profiling, network congestion emulation, and storage rent projection engine for [Soroban](https://developers.stellar.org/docs/smart-contracts) smart contracts on the Stellar network.
 
@@ -19,19 +19,23 @@ Part of the **Stellar Crucible** smart contract engineering triad.
 ## Usage Example
 
 ```rust
-use soroban_bench_core::{StorageRentCalculator, StorageTier, ProtocolVersion};
+use soroban_bench_core::{ProtocolVersion, StorageRentCalculator, StorageTier};
 
 let calculator = StorageRentCalculator::default();
 
-// Calculate 90-day retention rent for a 1 KB persistent storage entry
-let rent_stroops = calculator.calculate_rent(1024, StorageTier::Persistent, 50_000);
-println!("90-day rent: {} stroops", rent_stroops);
+// Project 30 / 90 / 365-day retention rent for a 1 KB persistent storage entry
+let projection = calculator.project_rent(1024, StorageTier::Persistent, 50_000);
+println!("90-day rent: {} stroops", projection.rent_90_days_stroops);
 
-// Calculate Protocol 21 archival restoration fee
-let restore_cost = calculator.calculate_restoration_cost(1024, ProtocolVersion::Protocol21);
-println!("Restoration fee: {} stroops", restore_cost);
+// Project custom 180-day retention rent
+let rent_180d = calculator.project_rent_for_days(1024, StorageTier::Persistent, 180);
+println!("180-day rent: {} stroops", rent_180d);
+
+// Project Protocol 21 archival restoration fee
+let restore = calculator.project_restoration(1024, ProtocolVersion::Protocol21);
+println!("Restoration fee: {} stroops", restore.total_fee_stroops);
 ```
 
 ## License
 
-Licensed under either of Apache License, Version 2.0 or MIT license at your option.
+Licensed under the Apache License, Version 2.0. See [LICENSE](../../LICENSE) for details.

@@ -5,6 +5,21 @@ All notable changes to `soroban-bench` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-06
+
+### Added
+- **Budget Ceiling Enforcement**: `soroban-bench run` now evaluates `expected_max_cpu` and `expected_max_mem` per step via `StepResult::evaluate`, failing CI when limits are breached (configurable with `--no-fail-on-budget`).
+- **Measured Metrics & Call-Tree Ingestion**: Added `--metrics <json>` to `run` and `--trace <json>` to `profile` for evaluating real `soroban-testkit` budget snapshots and cross-contract execution traces.
+- **Scenario-Driven Call-Tree Profiling**: Extended `ScenarioStep` with optional `contract_id`, per-iteration cost parameters, and nested `[[steps.subcalls]]` definitions across all example scenarios.
+- **Real UTC Timestamps & Pure-Rust Git Ref Resolution**: Replaced hardcoded history timestamps and `"HEAD"` refs with live UTC RFC 3339 timestamps (`current_utc_timestamp`) and zero-subprocess `.git/HEAD` resolution (`detect_git_ref`), with opt-in `--record`.
+- **CLI Integration Test Suite & Rust Doc-Tests**: Added full CLI test coverage across all subcommands and compiling library doc-tests.
+- **Full Apache-2.0 License**: Added complete Apache License 2.0 text matching the Stellar Crucible ecosystem.
+
+### Fixed
+- Fixed `soroban-bench-core/README.md` API example to call `project_rent` and `project_restoration`.
+- Aligned `export-testkit` imports with `soroban_testkit_core::budget::BudgetSnapshot`.
+- Ignored local `.benchmarks/history.json` to keep working trees clean.
+
 ## [0.5.0] - 2026-11-24
 
 ### Added

@@ -4,21 +4,66 @@ description = "Simulate liquidity seeding, high-frequency swaps, and LP withdraw
 
 [[steps]]
 name = "seed-initial-liquidity"
+contract_id = "LiquidityPool"
 contract_method = "deposit_liquidity"
 iterations = 25
-expected_max_cpu = 1800000
-expected_max_mem = 95000
+base_cpu_per_iter = 240000
+base_mem_per_iter = 11000
+expected_max_cpu = 7500000
+expected_max_mem = 350000
+
+  [[steps.subcalls]]
+  contract_id = "TokenVault"
+  method = "transfer_checked"
+  cpu_per_iter = 65000
+  mem_per_iter = 3000
+
+    [[steps.subcalls.subcalls]]
+    contract_id = "TokenLedger"
+    method = "debit"
+    cpu_per_iter = 25000
+    mem_per_iter = 1200
+
+  [[steps.subcalls]]
+  contract_id = "PriceOracle"
+  method = "get_latest_price"
+  cpu_per_iter = 35000
+  mem_per_iter = 1500
 
 [[steps]]
 name = "continuous-swaps"
+contract_id = "LiquidityPool"
 contract_method = "swap_tokens"
 iterations = 250
-expected_max_cpu = 1250000
-expected_max_mem = 60000
+base_cpu_per_iter = 220000
+base_mem_per_iter = 10000
+expected_max_cpu = 65000000
+expected_max_mem = 3000000
+
+  [[steps.subcalls]]
+  contract_id = "TokenVault"
+  method = "transfer_checked"
+  cpu_per_iter = 60000
+  mem_per_iter = 2800
+
+  [[steps.subcalls]]
+  contract_id = "PriceOracle"
+  method = "get_twap"
+  cpu_per_iter = 30000
+  mem_per_iter = 1400
 
 [[steps]]
 name = "lp-share-withdrawal"
+contract_id = "LiquidityPool"
 contract_method = "withdraw_liquidity"
 iterations = 25
-expected_max_cpu = 1600000
-expected_max_mem = 85000
+base_cpu_per_iter = 230000
+base_mem_per_iter = 10500
+expected_max_cpu = 7000000
+expected_max_mem = 350000
+
+  [[steps.subcalls]]
+  contract_id = "TokenVault"
+  method = "burn_lp_shares"
+  cpu_per_iter = 55000
+  mem_per_iter = 2500

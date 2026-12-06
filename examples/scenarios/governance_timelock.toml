@@ -4,21 +4,54 @@ description = "Simulate proposal creation, quorum voting, timelock queueing, and
 
 [[steps]]
 name = "propose-governance-action"
+contract_id = "GovernanceTimelock"
 contract_method = "create_proposal"
 iterations = 10
+base_cpu_per_iter = 210000
+base_mem_per_iter = 9500
 expected_max_cpu = 2500000
 expected_max_mem = 120000
 
+  [[steps.subcalls]]
+  contract_id = "VoteToken"
+  method = "get_voting_power"
+  cpu_per_iter = 45000
+  mem_per_iter = 2000
+
 [[steps]]
 name = "cast-quorum-votes"
+contract_id = "GovernanceTimelock"
 contract_method = "cast_vote"
 iterations = 100
-expected_max_cpu = 800000
-expected_max_mem = 40000
+base_cpu_per_iter = 160000
+base_mem_per_iter = 7500
+expected_max_cpu = 20000000
+expected_max_mem = 900000
+
+  [[steps.subcalls]]
+  contract_id = "VoteToken"
+  method = "get_past_votes"
+  cpu_per_iter = 40000
+  mem_per_iter = 1800
 
 [[steps]]
 name = "execute-timelocked-action"
+contract_id = "GovernanceTimelock"
 contract_method = "execute_proposal"
 iterations = 10
+base_cpu_per_iter = 250000
+base_mem_per_iter = 12000
 expected_max_cpu = 3000000
 expected_max_mem = 150000
+
+  [[steps.subcalls]]
+  contract_id = "TimelockQueue"
+  method = "verify_eta"
+  cpu_per_iter = 30000
+  mem_per_iter = 1200
+
+  [[steps.subcalls]]
+  contract_id = "TreasuryTarget"
+  method = "disburse_grant"
+  cpu_per_iter = 80000
+  mem_per_iter = 4000

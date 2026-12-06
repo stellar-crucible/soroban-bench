@@ -1,7 +1,8 @@
 use soroban_bench_core::{
-    BenchmarkHistoryStore, BenchmarkHtmlReporter, BenchmarkMetrics, BenchmarkScenario,
-    ContractGasNode, FuzzPercentiles, GenerativeInputStrategy, HotLoopDetector,
-    NetworkCongestionProfile, ProtocolVersion, ScenarioStep, StorageRentCalculator, StorageTier,
+    detect_git_ref, format_unix_utc, BenchmarkHistoryStore, BenchmarkHtmlReporter,
+    BenchmarkMetrics, BenchmarkScenario, ContractGasNode, FuzzPercentiles, GenerativeInputStrategy,
+    HotLoopDetector, NetworkCongestionProfile, ProtocolVersion, ScenarioStep, StepResult,
+    StorageRentCalculator, StorageTier, SubcallSpec,
 };
 
 #[test]
@@ -86,6 +87,10 @@ fn test_scenario_serialization() {
                 iterations: 50,
                 expected_max_cpu: Some(2_000_000),
                 expected_max_mem: Some(100_000),
+                contract_id: Some("LiquidityPool".to_string()),
+                base_cpu_per_iter: Some(30_000),
+                base_mem_per_iter: Some(1_500),
+                subcalls: Vec::new(),
             },
             ScenarioStep {
                 name: "continuous-swaps".to_string(),
@@ -93,6 +98,10 @@ fn test_scenario_serialization() {
                 iterations: 200,
                 expected_max_cpu: Some(1_500_000),
                 expected_max_mem: Some(80_000),
+                contract_id: Some("LiquidityPool".to_string()),
+                base_cpu_per_iter: None,
+                base_mem_per_iter: None,
+                subcalls: Vec::new(),
             },
         ],
     };
@@ -131,6 +140,10 @@ fn test_html_reporter_output() {
             iterations: 100,
             expected_max_cpu: Some(1_000_000),
             expected_max_mem: Some(50_000),
+            contract_id: None,
+            base_cpu_per_iter: None,
+            base_mem_per_iter: None,
+            subcalls: Vec::new(),
         }],
     };
 
@@ -248,4 +261,54 @@ fn test_protocol_restoration_comparison() {
     // Protocol 22 has optimized lower fees compared to Protocol 20 & 21
     assert!(r22.total_fee_stroops < r21.total_fee_stroops);
     assert!(r21.total_fee_stroops < r20.total_fee_stroops);
+}
+
+#[test]
+fn test_step_result_budget_enforcement() {
+    let step = ScenarioStep {
+        name: "tight-budget".to_string(),
+        contract_method: "execute".to_string(),
+        iterations: 10,
+        expected_max_cpu: Some(1_000_000),
+        expected_max_mem: Some(50_000),
+        contract_id: Some("GovernanceTimelock".to_string()),
+        base_cpu_per_iter: Some(50_000),
+        base_mem_per_iter: Some(2_000),
+        subcalls: vec![SubcallSpec {
+            contract_id: "VoteToken".to_string(),
+            method: "get_votes".to_string(),
+            cpu_per_iter: 20_000,
+            mem_per_iter: 1_000,
+            subcalls: Vec::new(),
+        }],
+    };
+
+    let ok_res = StepResult::evaluate(&step, step.modeled_metrics());
+    assert!(ok_res.passed);
+    assert!(ok_res.notes.is_none());
+
+    let heavy = BenchmarkMetrics {
+        cpu_instructions: 2_500_000,
+        memory_bytes: 80_000,
+        ..Default::default()
+    };
+    let fail_res = StepResult::evaluate(&step, heavy);
+    assert!(!fail_res.passed);
+    let note = fail_res.notes.unwrap();
+    assert!(note.contains("CPU"));
+    assert!(note.contains("Memory"));
+
+    let tree = step.build_profile_tree();
+    assert_eq!(tree.contract_id, "GovernanceTimelock");
+    assert_eq!(tree.children.len(), 1);
+    assert_eq!(tree.children[0].contract_id, "VoteToken");
+    assert_eq!(tree.total_cpu(), 700_000);
+}
+
+#[test]
+fn test_utc_timestamp_formatting_and_git_ref_detection() {
+    assert_eq!(format_unix_utc(0), "1970-01-01T00:00:00Z");
+    assert_eq!(format_unix_utc(1_700_000_000), "2023-11-14T22:13:20Z");
+    let git_ref = detect_git_ref(env!("CARGO_MANIFEST_DIR"));
+    assert!(!git_ref.is_empty());
 }

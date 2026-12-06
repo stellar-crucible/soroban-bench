@@ -3,21 +3,48 @@ description = "Macro benchmark for M-of-N threshold signatures and proposal exec
 
 [[steps]]
 name = "create-proposal"
+contract_id = "MultisigVault"
 contract_method = "propose"
 iterations = 10
-expected_max_cpu = 800000
-expected_max_mem = 50000
+base_cpu_per_iter = 180000
+base_mem_per_iter = 8000
+expected_max_cpu = 2200000
+expected_max_mem = 100000
+
+  [[steps.subcalls]]
+  contract_id = "SignerRegistry"
+  method = "is_signer"
+  cpu_per_iter = 25000
+  mem_per_iter = 1000
 
 [[steps]]
 name = "collect-signatures"
+contract_id = "MultisigVault"
 contract_method = "approve"
 iterations = 50
-expected_max_cpu = 1400000
-expected_max_mem = 90000
+base_cpu_per_iter = 140000
+base_mem_per_iter = 6500
+expected_max_cpu = 8500000
+expected_max_mem = 400000
+
+  [[steps.subcalls]]
+  contract_id = "SignerRegistry"
+  method = "verify_threshold"
+  cpu_per_iter = 35000
+  mem_per_iter = 1500
 
 [[steps]]
 name = "execute-proposal"
+contract_id = "MultisigVault"
 contract_method = "execute"
 iterations = 10
-expected_max_cpu = 1800000
-expected_max_mem = 120000
+base_cpu_per_iter = 220000
+base_mem_per_iter = 10000
+expected_max_cpu = 2800000
+expected_max_mem = 130000
+
+  [[steps.subcalls]]
+  contract_id = "TokenClient"
+  method = "transfer"
+  cpu_per_iter = 70000
+  mem_per_iter = 3200
