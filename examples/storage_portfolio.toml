@@ -1,0 +1,30 @@
+# Realistic Soroban DeFi protocol storage footprint portfolio
+name = "soroban-amm-protocol"
+
+[[entries]]
+name = "pool-instance-config"
+bytes = 2048
+tier = "instance"
+count = 1
+ttl_ledgers = 518400
+
+[[entries]]
+name = "compiled-wasm-code"
+bytes = 24576
+tier = "persistent"
+count = 1
+ttl_ledgers = 1555200
+
+[[entries]]
+name = "lp-position-balances"
+bytes = 256
+tier = "persistent"
+count = 1000
+ttl_ledgers = 518400
+
+[[entries]]
+name = "ephemeral-twap-quotes"
+bytes = 128
+tier = "temporary"
+count = 50
+ttl_ledgers = 17280
