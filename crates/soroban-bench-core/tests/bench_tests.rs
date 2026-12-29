@@ -435,3 +435,104 @@ fn test_step_result_budget_enforcement_and_utc_utils() {
     assert_eq!(format_unix_utc(0), "1970-01-01T00:00:00Z");
     assert!(!detect_git_ref(env!("CARGO_MANIFEST_DIR")).is_empty());
 }
+
+#[test]
+fn test_wasm_diff_detects_growth_and_export_changes() {
+    let old_wasm = build_synthetic_soroban_wasm(
+        &["initialize", "swap"],
+        &[("l", "get_contract_data")],
+        &[0x10, 0x00, 0x0b],
+        22,
+    );
+    let new_wasm = build_synthetic_soroban_wasm(
+        &["initialize", "swap", "flash_loan"],
+        &[("l", "get_contract_data"), ("a", "require_auth")],
+        &[0x03, 0x40, 0x10, 0x00, 0x28, 0x02, 0x00, 0x0b],
+        23,
+    );
+
+    let base_rep = WasmAnalysisReport::inspect_bytes(
+        &old_wasm,
+        ProtocolVersion::Protocol23,
+        SOROBAN_MAINNET_WASM_LIMIT_BYTES,
+    )
+    .unwrap();
+    let curr_rep = WasmAnalysisReport::inspect_bytes(
+        &new_wasm,
+        ProtocolVersion::Protocol23,
+        SOROBAN_MAINNET_WASM_LIMIT_BYTES,
+    )
+    .unwrap();
+
+    let diff = soroban_bench_core::WasmDiffReport::compare(&base_rep, &curr_rep, Some(8));
+    assert!(diff.size_delta_bytes > 0);
+    assert!(diff.exceeds_growth_limit);
+    assert_eq!(diff.added_exports, vec!["flash_loan"]);
+    assert!(diff.removed_exports.is_empty());
+    assert_eq!(diff.import_module_deltas.get("a (auth)"), Some(&1));
+
+    let md = diff.render_markdown();
+    assert!(md.contains("Soroban WASM Build Diff"));
+    assert!(md.contains("flash_loan"));
+}
+
+#[test]
+fn test_ttl_renewal_cadence_optimizer() {
+    let calc = StorageRentCalculator::for_protocol(ProtocolVersion::Protocol23);
+    let report = calc.optimize_renewal_cadence(
+        2_048,
+        StorageTier::Persistent,
+        ProtocolVersion::Protocol23,
+        365,
+        10_000,
+    );
+    assert!(!report.options.is_empty());
+    assert!(report.recommended_interval_days >= 90);
+    assert!(report.savings_vs_frequent_pct > 0.0);
+}
+
+#[test]
+fn test_bidirectional_testkit_budget_export_and_html_diff() {
+    let sc = BenchmarkScenario {
+        name: "roundtrip".to_string(),
+        description: "Testkit roundtrip".to_string(),
+        steps: vec![
+            ScenarioStep {
+                name: "deposit".to_string(),
+                contract_method: "deposit".to_string(),
+                iterations: 10,
+                expected_max_cpu: Some(5_000_000),
+                expected_max_mem: Some(200_000),
+                contract_id: None,
+                base_cpu_per_iter: Some(300_000),
+                base_mem_per_iter: Some(10_000),
+                subcalls: Vec::new(),
+            },
+            ScenarioStep {
+                name: "swap".to_string(),
+                contract_method: "swap".to_string(),
+                iterations: 10,
+                expected_max_cpu: Some(5_000_000),
+                expected_max_mem: Some(200_000),
+                contract_id: None,
+                base_cpu_per_iter: Some(200_000),
+                base_mem_per_iter: Some(8_000),
+                subcalls: Vec::new(),
+            },
+        ],
+    };
+
+    let metrics: Vec<BenchmarkMetrics> = sc.steps.iter().map(|s| s.modeled_metrics()).collect();
+    let exported = IngestedMetrics::from_scenario_run(&sc, &metrics);
+    let json_str = exported.to_testkit_baseline_json();
+    let reparsed = IngestedMetrics::parse(&json_str).expect("exported baseline must reparse");
+    assert_eq!(reparsed.format, IngestFormat::TestkitBaseline);
+    assert_eq!(reparsed.named["deposit"].cpu_instructions, 3_000_000);
+    assert_eq!(reparsed.named["swap"].cpu_instructions, 2_000_000);
+
+    let diff = PerStepDiffReport::compare(&reparsed, &reparsed, 5.0, None);
+    let html = BenchmarkHtmlReporter::render_diff(&diff);
+    assert!(html.contains("<!DOCTYPE html>"));
+    assert!(html.contains("WITHIN BUDGET"));
+    assert!(html.contains("deposit"));
+}

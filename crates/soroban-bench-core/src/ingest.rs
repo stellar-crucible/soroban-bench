@@ -164,6 +164,46 @@ impl IngestedMetrics {
         })
     }
 
+    /// Construct an [`IngestedMetrics`] dataset from a scenario run's per-step metrics so it
+    /// can be exported directly to `soroban-testkit`'s `budget.json` schema.
+    pub fn from_scenario_run(
+        scenario: &BenchmarkScenario,
+        step_metrics: &[BenchmarkMetrics],
+    ) -> Self {
+        let mut named = BTreeMap::new();
+        let mut ordered = Vec::with_capacity(scenario.steps.len());
+        for (idx, step) in scenario.steps.iter().enumerate() {
+            let m = step_metrics.get(idx).cloned().unwrap_or_default();
+            named.insert(step.name.clone(), m.clone());
+            ordered.push(m);
+        }
+        Self {
+            format: IngestFormat::TestkitBaseline,
+            named,
+            ordered,
+        }
+    }
+
+    /// Serialize named metrics into canonical `soroban-testkit` `BudgetBaseline` JSON (`version: 1`)
+    /// directly loadable by `soroban_testkit_core::budget::BudgetBaseline::load`.
+    pub fn to_testkit_baseline_json(&self) -> String {
+        let mut cases = BTreeMap::new();
+        for (name, m) in &self.named {
+            cases.insert(
+                name.clone(),
+                serde_json::json!({
+                    "cpu_insns": m.cpu_instructions,
+                    "mem_bytes": m.memory_bytes
+                }),
+            );
+        }
+        let payload = serde_json::json!({
+            "version": 1,
+            "cases": cases
+        });
+        serde_json::to_string_pretty(&payload).unwrap_or_default()
+    }
+
     /// Aggregate all contained step/case metrics into one summary [`BenchmarkMetrics`].
     pub fn to_aggregate(&self) -> BenchmarkMetrics {
         let mut agg = BenchmarkMetrics::default();

@@ -43,9 +43,9 @@ pub use ingest::{IngestError, IngestFormat, IngestedMetrics, PerStepDiffReport, 
 pub use metrics::{BenchmarkMetrics, MetricDiff};
 pub use profiler::{ContractGasNode, HotLoopDetector, HotSpot};
 pub use rent::{
-    stroops_to_xlm, PortfolioEntry, PortfolioEntryForecast, PortfolioForecast, ProtocolVersion,
-    RentCalculation, RestorationEstimate, StoragePortfolio, StorageRentCalculator, StorageTier,
-    STROOPS_PER_XLM,
+    stroops_to_xlm, CadenceOptimizationReport, CadenceOption, PortfolioEntry,
+    PortfolioEntryForecast, PortfolioForecast, ProtocolVersion, RentCalculation,
+    RestorationEstimate, StoragePortfolio, StorageRentCalculator, StorageTier, STROOPS_PER_XLM,
 };
 pub use report::BenchmarkHtmlReporter;
 pub use scenario::{
@@ -55,6 +55,6 @@ pub use scenario::{
 pub use simulation::{NetworkCongestionProfile, SimulationOutcome};
 pub use wasm::{
     build_synthetic_soroban_wasm, SorobanWasmMetadata, WasmAnalysisReport, WasmBudgetStatus,
-    WasmBytecodeStats, WasmInspectError, WasmSectionSummary, SOROBAN_MAINNET_WASM_LIMIT_BYTES,
-    SOROBAN_WASM_WARN_RATIO,
+    WasmBytecodeStats, WasmDiffReport, WasmInspectError, WasmSectionDelta, WasmSectionSummary,
+    SOROBAN_MAINNET_WASM_LIMIT_BYTES, SOROBAN_WASM_WARN_RATIO,
 };

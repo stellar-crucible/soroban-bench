@@ -156,6 +156,30 @@ impl PortfolioForecast {
     }
 }
 
+/// Single renewal interval candidate evaluated by [`StorageRentCalculator::optimize_renewal_cadence`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CadenceOption {
+    pub interval_days: u32,
+    pub renewals_per_horizon: u32,
+    pub rent_stroops: i64,
+    pub tx_fees_stroops: i64,
+    pub total_cost_stroops: i64,
+}
+
+/// Optimal TTL renewal strategy recommendation over a planning horizon.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CadenceOptimizationReport {
+    pub entry_bytes: usize,
+    pub tier: StorageTier,
+    pub protocol: ProtocolVersion,
+    pub horizon_days: u32,
+    pub tx_base_fee_stroops: i64,
+    pub recommended_interval_days: u32,
+    pub recommended_total_stroops: i64,
+    pub savings_vs_frequent_pct: f64,
+    pub options: Vec<CadenceOption>,
+}
+
 /// Utility for calculating Soroban state archiving and TTL extension rent fees.
 pub struct StorageRentCalculator {
     /// Fee per byte per ledger (in fractions of stroop, typically parameterized by protocol constants).
@@ -328,6 +352,87 @@ impl StorageRentCalculator {
             total_rent_90_days_stroops: total_90,
             total_rent_365_days_stroops: total_365,
             total_restoration_stroops: total_restore,
+        }
+    }
+
+    /// Compare TTL renewal cadences (7d, 14d, 30d, 60d, 90d, 180d, 365d) over `horizon_days`,
+    /// balancing rent accrual, extension transaction fees, and protocol write-overhead multipliers
+    /// to recommend the lowest total ownership cost strategy.
+    pub fn optimize_renewal_cadence(
+        &self,
+        entry_bytes: usize,
+        tier: StorageTier,
+        protocol: ProtocolVersion,
+        horizon_days: u32,
+        tx_base_fee_stroops: i64,
+    ) -> CadenceOptimizationReport {
+        let horizon = horizon_days.max(1);
+        // Temporary storage max practical TTL window is shorter than persistent (~30-60d typical).
+        let candidates: &[u32] = match tier {
+            StorageTier::Temporary => &[7, 14, 30, 60],
+            StorageTier::Instance | StorageTier::Persistent => &[7, 14, 30, 60, 90, 180, 365],
+        };
+
+        let mut options = Vec::new();
+        for &interval in candidates {
+            let eff_interval = interval.min(horizon);
+            if options
+                .iter()
+                .any(|o: &CadenceOption| o.interval_days == eff_interval)
+            {
+                continue;
+            }
+            let renewals = horizon.div_ceil(eff_interval);
+            let covered_days = renewals.saturating_mul(eff_interval);
+            // Rent covers the exact horizon + small overshoot when horizon isn't an exact multiple.
+            let rent_stroops = self.project_rent_for_days(entry_bytes, tier, covered_days);
+            // Each `extend_ttl` invocation incurs base inclusion + footprint write fee overhead.
+            let per_tx_fee = tx_base_fee_stroops.max(100) + (entry_bytes as i64 / 4).max(50);
+            let tx_fees_stroops = per_tx_fee.saturating_mul(renewals as i64);
+            let total_cost_stroops = rent_stroops.saturating_add(tx_fees_stroops);
+
+            options.push(CadenceOption {
+                interval_days: eff_interval,
+                renewals_per_horizon: renewals,
+                rent_stroops,
+                tx_fees_stroops,
+                total_cost_stroops,
+            });
+        }
+
+        let best = options
+            .iter()
+            .min_by_key(|o| o.total_cost_stroops)
+            .cloned()
+            .unwrap_or(CadenceOption {
+                interval_days: horizon,
+                renewals_per_horizon: 1,
+                rent_stroops: self.project_rent_for_days(entry_bytes, tier, horizon),
+                tx_fees_stroops: tx_base_fee_stroops,
+                total_cost_stroops: self.project_rent_for_days(entry_bytes, tier, horizon)
+                    + tx_base_fee_stroops,
+            });
+
+        let frequent_cost = options
+            .first()
+            .map(|o| o.total_cost_stroops)
+            .unwrap_or(best.total_cost_stroops);
+        let savings_vs_frequent_pct = if frequent_cost > 0 {
+            ((frequent_cost - best.total_cost_stroops) as f64 / frequent_cost as f64) * 100.0
+        } else {
+            0.0
+        };
+
+        CadenceOptimizationReport {
+            entry_bytes,
+            tier,
+            protocol,
+            horizon_days: horizon,
+            tx_base_fee_stroops,
+            recommended_interval_days: best.interval_days,
+            recommended_total_stroops: best.total_cost_stroops,
+            savings_vs_frequent_pct,
+            options,
         }
     }
 }

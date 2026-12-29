@@ -516,6 +516,197 @@ impl WasmAnalysisReport {
     }
 }
 
+/// Byte delta for a single WebAssembly section between two builds.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WasmSectionDelta {
+    pub label: String,
+    pub baseline_bytes: usize,
+    pub current_bytes: usize,
+    pub delta_bytes: i64,
+}
+
+/// Side-by-side binary bloat, export, host-import, and rent diff between two compiled `.wasm` builds.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WasmDiffReport {
+    pub baseline_size_bytes: usize,
+    pub current_size_bytes: usize,
+    pub size_delta_bytes: i64,
+    pub size_delta_pct: f64,
+    pub limit_bytes: usize,
+    pub current_utilization_pct: f64,
+    pub section_deltas: Vec<WasmSectionDelta>,
+    pub added_exports: Vec<String>,
+    pub removed_exports: Vec<String>,
+    pub import_module_deltas: BTreeMap<String, i64>,
+    pub instantiate_cpu_delta: i64,
+    pub rent_365d_delta_stroops: i64,
+    pub max_growth_bytes: Option<usize>,
+    pub exceeds_growth_limit: bool,
+}
+
+impl WasmDiffReport {
+    /// Compare a baseline and current [`WasmAnalysisReport`].
+    pub fn compare(
+        baseline: &WasmAnalysisReport,
+        current: &WasmAnalysisReport,
+        max_growth_bytes: Option<usize>,
+    ) -> Self {
+        let size_delta_bytes = current.size_bytes as i64 - baseline.size_bytes as i64;
+        let size_delta_pct = if baseline.size_bytes == 0 {
+            if current.size_bytes > 0 {
+                100.0
+            } else {
+                0.0
+            }
+        } else {
+            (size_delta_bytes as f64 / baseline.size_bytes as f64) * 100.0
+        };
+
+        let mut base_secs: BTreeMap<String, usize> = BTreeMap::new();
+        for s in &baseline.sections {
+            let label = match &s.custom_name {
+                Some(name) => format!("Custom({name})"),
+                None => s.kind.clone(),
+            };
+            *base_secs.entry(label).or_insert(0) += s.payload_bytes;
+        }
+        let mut curr_secs: BTreeMap<String, usize> = BTreeMap::new();
+        for s in &current.sections {
+            let label = match &s.custom_name {
+                Some(name) => format!("Custom({name})"),
+                None => s.kind.clone(),
+            };
+            *curr_secs.entry(label).or_insert(0) += s.payload_bytes;
+        }
+
+        let mut all_sec_labels: Vec<String> = base_secs.keys().cloned().collect();
+        for k in curr_secs.keys() {
+            if !all_sec_labels.contains(k) {
+                all_sec_labels.push(k.clone());
+            }
+        }
+        all_sec_labels.sort();
+
+        let section_deltas: Vec<WasmSectionDelta> = all_sec_labels
+            .into_iter()
+            .map(|label| {
+                let b = *base_secs.get(&label).unwrap_or(&0);
+                let c = *curr_secs.get(&label).unwrap_or(&0);
+                WasmSectionDelta {
+                    label,
+                    baseline_bytes: b,
+                    current_bytes: c,
+                    delta_bytes: c as i64 - b as i64,
+                }
+            })
+            .collect();
+
+        let added_exports: Vec<String> = current
+            .exported_entrypoints
+            .iter()
+            .filter(|e| !baseline.exported_entrypoints.contains(e))
+            .cloned()
+            .collect();
+        let removed_exports: Vec<String> = baseline
+            .exported_entrypoints
+            .iter()
+            .filter(|e| !current.exported_entrypoints.contains(e))
+            .cloned()
+            .collect();
+
+        let mut import_module_deltas = BTreeMap::new();
+        let mut all_mods: Vec<String> = baseline.host_imports_by_module.keys().cloned().collect();
+        for k in current.host_imports_by_module.keys() {
+            if !all_mods.contains(k) {
+                all_mods.push(k.clone());
+            }
+        }
+        for m in all_mods {
+            let b = *baseline.host_imports_by_module.get(&m).unwrap_or(&0) as i64;
+            let c = *current.host_imports_by_module.get(&m).unwrap_or(&0) as i64;
+            if c != b {
+                import_module_deltas.insert(m, c - b);
+            }
+        }
+
+        let instantiate_cpu_delta =
+            current.estimated_instantiate_cpu as i64 - baseline.estimated_instantiate_cpu as i64;
+        let rent_365d_delta_stroops =
+            current.wasm_rent.rent_365_days_stroops - baseline.wasm_rent.rent_365_days_stroops;
+
+        let exceeds_growth_limit = max_growth_bytes
+            .is_some_and(|max| size_delta_bytes > max as i64)
+            || current.status == WasmBudgetStatus::ExceedsLimit;
+
+        Self {
+            baseline_size_bytes: baseline.size_bytes,
+            current_size_bytes: current.size_bytes,
+            size_delta_bytes,
+            size_delta_pct,
+            limit_bytes: current.limit_bytes,
+            current_utilization_pct: current.utilization_pct,
+            section_deltas,
+            added_exports,
+            removed_exports,
+            import_module_deltas,
+            instantiate_cpu_delta,
+            rent_365d_delta_stroops,
+            max_growth_bytes,
+            exceeds_growth_limit,
+        }
+    }
+
+    /// Render the WASM build comparison as a GitHub PR comment Markdown report.
+    pub fn render_markdown(&self) -> String {
+        let mut out = String::new();
+        out.push_str("## 🧩 Soroban WASM Build Diff\n\n");
+        out.push_str("| Metric | Baseline | Current | Delta |\n|---|---|---|---|\n");
+        out.push_str(&format!(
+            "| Binary Size | {} B | {} B ({:.1}% of {} B) | {:+} B ({:+.2}%) |\n",
+            self.baseline_size_bytes,
+            self.current_size_bytes,
+            self.current_utilization_pct,
+            self.limit_bytes,
+            self.size_delta_bytes,
+            self.size_delta_pct
+        ));
+        out.push_str(&format!(
+            "| Est. Instantiate CPU | — | — | {:+} insns |\n",
+            self.instantiate_cpu_delta
+        ));
+        out.push_str(&format!(
+            "| 365d Persistent Code Rent | — | — | {:+} stroops |\n\n",
+            self.rent_365d_delta_stroops
+        ));
+
+        out.push_str("### Section Deltas\n\n");
+        out.push_str("| Section | Baseline (B) | Current (B) | Delta (B) |\n|---|---|---|---|\n");
+        for s in &self.section_deltas {
+            out.push_str(&format!(
+                "| `{}` | {} | {} | {:+} |\n",
+                s.label, s.baseline_bytes, s.current_bytes, s.delta_bytes
+            ));
+        }
+
+        if !self.added_exports.is_empty() || !self.removed_exports.is_empty() {
+            out.push_str("\n### Exported Entrypoints Changed\n\n");
+            if !self.added_exports.is_empty() {
+                out.push_str(&format!(
+                    "- **Added**: `{}`\n",
+                    self.added_exports.join("`, `")
+                ));
+            }
+            if !self.removed_exports.is_empty() {
+                out.push_str(&format!(
+                    "- **Removed**: `{}`\n",
+                    self.removed_exports.join("`, `")
+                ));
+            }
+        }
+        out
+    }
+}
+
 /// Helper to construct a minimal valid Soroban-shaped WASM binary in memory (useful for tests
 /// without committing opaque binary fixtures).
 pub fn build_synthetic_soroban_wasm(

@@ -1,6 +1,6 @@
 # soroban-bench-core
 
-[![Docs](https://docs.rs/soroban-bench-core/badge.svg)](https://docs.rs/soroban-bench-core)
+[![Docs](https://img.shields.io/badge/docs-mdBook-blue.svg)](https://stellar-crucible.github.io/soroban-bench/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](../../LICENSE)
 
 Core macro-benchmarking, gas call-tree profiling, network congestion emulation, and storage rent projection engine for [Soroban](https://developers.stellar.org/docs/smart-contracts) smart contracts on the Stellar network.
