@@ -1,5 +1,6 @@
 # soroban-bench-core
 
+[![crates.io](https://img.shields.io/crates/v/soroban-bench-core?label=crates.io&color=brightgreen)](https://crates.io/crates/soroban-bench-core)
 [![Docs](https://img.shields.io/badge/docs-mdBook-blue.svg)](https://stellar-crucible.github.io/soroban-bench/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](../../LICENSE)
 
