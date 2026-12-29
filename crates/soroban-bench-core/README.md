@@ -10,11 +10,14 @@ Part of the **Stellar Crucible** smart contract engineering triad.
 ## Overview
 
 `soroban-bench-core` provides the programmatic benchmarking and cost modeling engine for Soroban developers:
-- **Macro Scenario Workloads**: Execute multi-step user flows across contracts with configurable iteration counts and CPU/memory budget thresholds.
-- **Hierarchical Call-Tree Profiling**: Profile nested sub-invocations (`ContractGasNode`) with depth attribution and hot-loop instruction heatmaps.
-- **Network Congestion Simulation**: Model fee surges (1.0x to 25.0x) and transaction collision contention under peak ledger loads.
-- **Protocol-Aware Storage Rent Calculator**: Accurate projections for 30, 90, and 365-day retention rent across Persistent, Instance, and Temporary storage tiers, plus Protocol 20–22 state archival restoration costs.
-- **Benchmark History & Regression Store**: Track performance baselines across Git commits and releases (`.benchmarks/history.json`).
+- **Real `soroban-testkit` Ingestion (`ingest`)**: Natively parses `soroban-testkit` `BudgetBaseline` (`budget.json`), `BudgetSnapshot`, and comparison JSON files alongside native `BenchmarkMetrics`, with per-step regression diffing.
+- **Pure-Rust Soroban WASM Inspector (`wasm`)**: Zero-dependency WebAssembly v1 binary decoder validating the 64 KiB Mainnet upload cap, Soroban metadata (`contractenvmetav0` / `contractspecv0`), exported entrypoints, host import inventory, bytecode stats, and code storage rent.
+- **Macro Scenario Workloads & Validator (`scenario`)**: Multi-step user flows with schema validation, iteration counts, and CPU/memory budget ceilings.
+- **Deterministic Workload Fuzzing (`fuzz`)**: Seeded `xorshift64*` PRNG across `Uniform`, `HeavyTail`, and `BoundaryBurst` distributions reporting `min / p50 / p95 / p99 / max`.
+- **Hierarchical Call-Tree Profiling (`profiler`)**: Profile nested sub-invocations (`ContractGasNode`) with hot-loop heatmaps, Brendan Gregg folded flamegraph stacks, and Mermaid flowcharts.
+- **Network Congestion Simulation (`simulation`)**: Model fee surges (1.0x to 25.0x) and transaction collision contention under peak ledger loads.
+- **Protocol 20–23 Storage Rent & Portfolio Forecaster (`rent`)**: Projections across Persistent, Instance, and Temporary tiers with multi-entry `StoragePortfolio` CSV/JSON reporting and XLM conversions.
+- **Benchmark History Trends (`history`)**: Track performance across commits with Unicode sparklines, commit-over-commit delta `%`, spike alerts, and store pruning.
 
 ## Usage Example
 

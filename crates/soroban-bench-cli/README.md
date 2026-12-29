@@ -70,10 +70,35 @@ Format diff results as a GitHub PR comment markdown table:
 soroban-bench diff --baseline .benchmarks/baseline.json --current current_metrics.json --format markdown
 ```
 
-### 6. View Benchmark History Trends (`history`)
+### 6. Inspect Compiled Soroban WASM Binaries (`wasm`)
+
+Verify binary size against the 64 KiB Mainnet upload limit, list exported entrypoints, inspect Soroban host imports, and project code rent:
 
 ```bash
-soroban-bench history scenarios/liquidity_pool.toml
+soroban-bench wasm target/wasm32-unknown-unknown/release/contract.wasm --protocol 23
+soroban-bench wasm contract.wasm --format markdown
+```
+
+### 7. Validate Scenarios & Deterministic Fuzzing (`validate`, `fuzz`)
+
+```bash
+soroban-bench validate examples/scenarios/liquidity_pool.toml
+soroban-bench fuzz examples/scenarios/liquidity_pool.toml --samples 500 --seed 42
+```
+
+### 8. Per-Step Regression Diff & `soroban-testkit` Ingestion
+
+Diff two `soroban-testkit` `budget.json` files case-by-case to catch single-step regressions hidden by aggregate totals:
+
+```bash
+soroban-bench diff --baseline base_budget.json --current pr_budget.json --per-step --format markdown
+```
+
+### 9. View Benchmark History Trends, Sparklines & Pruning (`history`)
+
+```bash
+soroban-bench history liquidity-pool-stress --limit 10 --alert-threshold 5.0
+soroban-bench history liquidity-pool-stress --prune 50 --format csv > trend.csv
 ```
 
 ## License

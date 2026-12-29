@@ -5,6 +5,22 @@ All notable changes to `soroban-bench` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-29
+
+### Added
+- **Native `soroban-testkit` Artifact Ingestion (`ingest.rs`)**: Automatically parses real `soroban-testkit` `BudgetBaseline` (`budget.json`), `BudgetSnapshot`, and comparison JSON files alongside native `BenchmarkMetrics`, matching named cases directly to scenario steps (closes #23).
+- **Pure-Rust Soroban WASM Binary Inspector (`wasm.rs`, `soroban-bench wasm`)**: Zero-dependency WebAssembly v1 binary parser auditing compiled contracts against the 64 KiB Mainnet upload limit, extracting `contractenvmetav0`/`contractspecv0` metadata, exported entrypoints, Soroban host import module counts, static bytecode instruction stats, VM instantiation CPU estimates, and Persistent code rent across Protocols 20–23.
+- **Scenario Validator (`soroban-bench validate`)**: Validates TOML scenario structure, step uniqueness, positive iteration counts, budget ceilings, and recursive subcall trees (closes #30).
+- **Deterministic Generative Workload Fuzzer (`soroban-bench fuzz`)**: Seeded pure-Rust `xorshift64*` PRNG supporting `uniform`, `heavy-tail`, and `boundary-burst` distributions with `min / p50 / p95 / p99 / max` CPU & memory bounds and budget breach telemetry (closes #27).
+- **Per-Step Regression Diffing (`diff --per-step`)**: Compares individual steps or named `soroban-testkit` cases to catch single-step regressions hidden inside aggregate totals, with `text`, `markdown`, and `json` outputs (closes #29).
+- **Protocol 23 & Multi-Entry Storage Portfolio Forecasting (`rent --portfolio --protocol 23`)**: Adds `ProtocolVersion::Protocol23` and `StoragePortfolio` TOML/JSON forecasting across Instance, Persistent, and Temporary tiers in stroops and XLM (closes #25).
+- **Flamegraph Folded Stacks & Mermaid Call Trees (`profile --format folded|mermaid|json`)**: Exports Brendan Gregg folded-stack flamegraph inputs and Mermaid `flowchart TD` diagrams (closes #26).
+- **History Sparklines, Regression Alerts, Pruning & CSV/JSON Exports**: Adds Unicode block sparklines, commit-over-commit delta percentages, `--limit`, `--prune`, `--alert-threshold`, and `--format text|json|csv` across `rent`, `simulate`, and `history` (closes #24, #28).
+
+### Fixed
+- Aligned `export-testkit` generated code and `README.md` examples with real `soroban-testkit-core` v0.5.0 APIs (`BudgetGuard::new`, `.cpu_ceiling`, `.mem_ceiling`, `BudgetSnapshot::capture(&env.cost_estimate().budget())`).
+- Wired `rust-version.workspace = true` in both workspace crates to eliminate Cargo unused-workspace-field warnings.
+
 ## [0.6.0] - 2026-12-06
 
 ### Added

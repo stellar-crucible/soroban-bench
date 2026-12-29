@@ -16,12 +16,21 @@ soroban-bench rent --bytes 2048 --tier persistent --ttl 100000 --protocol 21
 - **Instance**: Bound to the contract instance lifecycle.
 - **Temporary**: Ephemeral data automatically reclaimed after TTL without archival fees.
 
-## Protocol 20 vs 21 vs 22 State Archival
+## Protocol 20 vs 21 vs 22 vs 23 State Archival
 
-Stellar Protocol upgrades iteratively reduce restoration and footprint overhead:
+Stellar Protocol upgrades iteratively reduce restoration and footprint overhead (including Protocol 23 CAP-0062 / CAP-0066 live state archival optimizations):
 
 ```bash
-soroban-bench rent --bytes 4096 --protocol 22
+soroban-bench rent --bytes 4096 --protocol 23 --format json
 ```
 
-The calculator compares base restoration fees and per-byte dynamic charges to guide optimal data packing strategies.
+## Multi-Entry Storage Portfolio Forecasting
+
+Forecast aggregate rent and worst-case restoration fees across every storage tier of a production protocol using a TOML or JSON portfolio manifest:
+
+```bash
+soroban-bench rent --portfolio examples/storage_portfolio.toml --protocol 23
+soroban-bench rent --portfolio examples/storage_portfolio.toml --protocol 23 --format csv > rent.csv
+```
+
+The calculator compares base restoration fees and per-byte dynamic charges across Instance, Persistent, and Temporary tiers (assigning `0` restoration cost to Temporary entries since they expire without archival) and reports totals in both stroops and XLM.
