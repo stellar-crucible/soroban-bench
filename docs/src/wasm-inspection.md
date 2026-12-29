@@ -16,6 +16,18 @@ soroban-bench wasm target/wasm32-unknown-unknown/release/my_contract.wasm --prot
 4. **Host Import Inventory**: Categorizes imported Soroban host functions by module (`l` ledger/storage, `a` auth, `d` crypto, `m` map, `v` vec, `b` bytes, `c` context, `x` call).
 5. **Static Bytecode Telemetry & Rent**: Scans the `Code` section for function count, loops, branches, calls, and memory operations, estimates VM instantiation CPU overhead, and projects 365-day Persistent code storage rent plus Protocol 20–23 restoration fees.
 
+## Comparing Two Compiled Builds (`wasm-diff`)
+
+Catch binary bloat section-by-section between `main` and a pull request, inspect newly added/removed exported entrypoints and host imports, and fail CI if binary growth exceeds a byte cap:
+
+```bash
+soroban-bench wasm-diff \
+  --baseline main_contract.wasm \
+  --current pr_contract.wasm \
+  --max-growth-bytes 2048 \
+  --format markdown
+```
+
 ## Output Formats
 
 ```bash

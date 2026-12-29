@@ -33,4 +33,13 @@ soroban-bench rent --portfolio examples/storage_portfolio.toml --protocol 23
 soroban-bench rent --portfolio examples/storage_portfolio.toml --protocol 23 --format csv > rent.csv
 ```
 
+## TTL Renewal Cadence Optimizer (`--optimize`)
+
+Extending TTL too frequently wastes transaction inclusion fees; extending too rarely risks archival restoration fees. Compare 7d, 14d, 30d, 60d, 90d, 180d, and 365d renewal schedules over any planning horizon:
+
+```bash
+soroban-bench rent --bytes 2048 --tier persistent --protocol 23 --optimize --horizon-days 365
+soroban-bench rent --bytes 2048 --tier persistent --protocol 23 --optimize --format csv
+```
+
 The calculator compares base restoration fees and per-byte dynamic charges across Instance, Persistent, and Temporary tiers (assigning `0` restoration cost to Temporary entries since they expire without archival) and reports totals in both stroops and XLM.

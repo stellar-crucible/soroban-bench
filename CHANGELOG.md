@@ -5,6 +5,20 @@ All notable changes to `soroban-bench` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-29
+
+### Added
+- **Compiled WASM Build Diffing (`wasm-diff`, `WasmDiffReport`)**: Side-by-side binary comparison between baseline and PR `.wasm` artifacts reporting exact section byte deltas, added/removed exported entrypoints, Soroban host import deltas, VM instantiation CPU delta, 365-day code rent delta, and `--max-growth-bytes` CI enforcement (closes #38).
+- **TTL Renewal Cadence Optimizer (`rent --optimize`)**: Compares 7d–365d renewal schedules across Protocol 20–23 accounting for rent accrual and renewal tx inclusion fees to recommend the lowest-cost schedule with savings percentage (closes #39).
+- **Interactive HTML Regression Diff Dashboard (`diff --format html`)**: Added `BenchmarkHtmlReporter::render_diff` rendering side-by-side Baseline vs Current Chart.js visualizations and color-coded per-step status badges (closes #40).
+- **Bidirectional `soroban-testkit` `budget.json` Exporter (`run --export-testkit-baseline`)**: Exports scenario step metrics directly into canonical `{"version": 1, "cases": { ... }}` JSON loadable by `soroban-testkit-core::budget::BudgetBaseline` (closes #41).
+- **Template Scaffolding (`soroban-bench init`)**: Generates validated AMM, escrow, and SEP-41 token `scenario.toml` and `storage_portfolio.toml` manifests (closes #42).
+- **Real-World AMM & Escrow Benchmarking Playbook (`docs/src/playbook.md`)**: Complete production workflow guide (closes #43).
+
+### Fixed
+- Replaced stale non-existent API snippets in `docs/src/integration-with-testkit.md` with real `soroban-testkit-core` `BudgetGuard` / `BudgetSnapshot` and `budget.json` workflows.
+- Updated `README.md` Mermaid architecture diagram, `scenarios.md`, `triad-tutorial.md` (with `--git` install and Protocol 23 / WASM workflow), and core crate documentation badge (linking directly to live mdBook Pages).
+
 ## [0.7.0] - 2026-12-29
 
 ### Added

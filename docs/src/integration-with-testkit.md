@@ -1,30 +1,65 @@
-# Integration with soroban-testkit
+# Integration with `soroban-testkit`
 
-`soroban-bench` and `soroban-testkit` work hand-in-hand:
+`soroban-bench` and `soroban-testkit` share the same canonical `budget.json` (`version: 1`) schema and form a bidirectional verification loop:
 
-1. **Benchmark to Property Test**: Export macro-scenarios directly into `soroban-testkit` property tests:
+1. **Ingest Real `soroban-testkit` `budget.json` Snapshots**:
+   Pass any `BudgetBaseline` (`budget.json`) or `BudgetSnapshot` JSON exported by `soroban-testkit-core` directly into `soroban-bench run` or `soroban-bench diff`:
    ```bash
-   soroban-bench export-testkit scenario.toml --output tests/benchmark_invariant.rs
+   soroban-bench run examples/scenarios/liquidity_pool.toml \
+     --metrics examples/testkit_amm_budget.json
+
+   soroban-bench diff \
+     --baseline examples/testkit_amm_budget.json \
+     --current target/pr_budget.json \
+     --per-step \
+     --threshold 5.0 \
+     --format markdown
    ```
-2. **Budget Diff Verification**: Testkit assertions verify CPU instruction and memory limits derived from bench profiles:
+2. **Export Scenario Metrics Back to `soroban-testkit` `budget.json`**:
+   ```bash
+   soroban-bench run examples/scenarios/liquidity_pool.toml \
+     --export-testkit-baseline benchmarks/budget.json
+   ```
+3. **Generate `soroban-testkit-core` `BudgetGuard` Tests**:
+   ```bash
+   soroban-bench export-testkit examples/scenarios/liquidity_pool.toml \
+     --output tests/benchmark_invariant.rs
+   ```
+   The generated test enforces your CPU and memory ceilings directly using `soroban-testkit-core`'s `BudgetGuard` and `BudgetSnapshot`:
    ```rust
-   soroban_testkit::budget::assert_cpu_instructions_under(&env, 1_500_000);
-   ```
-3. **Continuous Performance Baselines**: Catch silent resource regressions before PR merge.
+   use soroban_sdk::Env;
+   use soroban_testkit_core::budget::{BudgetGuard, BudgetSnapshot};
 
-## Step-by-Step: Ingesting Budget Snapshots in CI
+   #[test]
+   fn test_swap_within_budget() {
+       let env = Env::default();
+       let guard = BudgetGuard::new("swap")
+           .cpu_ceiling(1_500_000)
+           .mem_ceiling(100_000);
+       let snapshot = BudgetSnapshot::capture(&env.cost_estimate().budget());
+       guard.assert_within(&snapshot);
+   }
+   ```
 
-1. **Generate a baseline snapshot locally** from your `soroban-testkit` suite and commit it alongside your contract (for example, `benchmarks/baseline.json`).
-2. **Capture a PR snapshot in CI** after running your testkit budget checks:
+## Step-by-Step: Gating Pull Requests with `budget.json` in CI
+
+1. **Record a baseline** using `soroban-testkit-core::budget::BudgetBaseline` (commit `budget.json` alongside your contract).
+2. **Measure PR costs in CI** by running your `soroban-testkit` suite to emit `pr_budget.json`.
+3. **Gate regressions per-step** with `soroban-bench diff --per-step`:
    ```bash
-   cargo test --release -- --nocapture
+   soroban-bench diff \
+     --baseline budget.json \
+     --current pr_budget.json \
+     --per-step \
+     --threshold 5.0 \
+     --format markdown > diff_comment.md
    ```
-3. **Export or compare scenarios with `soroban-bench`** against the committed baseline:
+4. **Generate a visual HTML diff artifact** for reviewers:
    ```bash
-   soroban-bench export-testkit scenario.toml --output tests/benchmark_invariant.rs
+   soroban-bench diff \
+     --baseline budget.json \
+     --current pr_budget.json \
+     --per-step \
+     --format html > diff_dashboard.html
    ```
-4. **Enforce upper bounds in your tests** so CI fails fast when CPU instructions or memory exceed budget:
-   ```rust
-   soroban_testkit::budget::assert_cpu_instructions_under(&env, 1_500_000);
-   ```
-5. **Update the baseline intentionally** whenever a deliberate optimization or feature change shifts the expected footprint, documenting the delta in the PR description.
+5. **Update the baseline intentionally** whenever a deliberate optimization or protocol feature shifts resource budgets, recording the commit in `.benchmarks/history.json` via `--record`.

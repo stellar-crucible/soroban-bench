@@ -39,6 +39,32 @@ Generate an interactive standalone HTML report with Chart.js visualization:
 soroban-bench run scenarios/dex_stress.toml --format html --output report.html
 ```
 
+## Scaffolding & Validating Scenarios
+
+Scaffold starter scenario and storage portfolio manifests for AMM, escrow, or SEP-41 token contracts:
+
+```bash
+soroban-bench init --template amm --dir benchmarks
+```
+
+Validate scenario syntax, step uniqueness, iteration counts, budget ceilings, and subcall hierarchies before running CI:
+
+```bash
+soroban-bench validate examples/scenarios/liquidity_pool.toml
+soroban-bench validate examples/scenarios/liquidity_pool.toml --format json
+```
+
+## Deterministic Generative Workload Fuzzing
+
+Stress-test step budgets with reproducible seeded workloads (`uniform`, `heavy-tail`, or `boundary-burst`) reporting `min / p50 / p95 / p99 / max` and ceiling breach rates:
+
+```bash
+soroban-bench fuzz examples/scenarios/liquidity_pool.toml \
+  --samples 500 \
+  --seed 42 \
+  --distribution heavy-tail
+```
+
 ## Network Congestion Simulation
 
 Simulate how scenarios behave during ledger fee surges and concurrent invocation contention:

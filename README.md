@@ -35,35 +35,36 @@ Soroban Bench provides an integrated benchmarking, profiling, and rent estimatio
 
 ```mermaid
 flowchart TD
-    subgraph Workload["1. Workload Definition"]
-        TOML["Scenario Specification (.toml)\n• Step sequences\n• Iteration counts\n• Budget boundaries"]
+    subgraph Workload["1. Real Artifacts & Workloads"]
+        TOML["Scenario TOML + Validator"]
+        TKIN["soroban-testkit budget.json\n(BudgetBaseline / BudgetSnapshot)"]
+        WASM["Compiled Soroban .wasm Binary"]
     end
 
-    subgraph Engine["2. Execution & Profiling Engine"]
-        RUN["Macro Scenario Runner"]
-        CONG["Network Congestion Emulator\n• Fee surge multipliers (1x–25x)\n• High concurrency contention"]
-        PROF["Call-Tree Gas Profiler\n• ContractGasNode hierarchy\n• Depth & percentage attribution"]
-        FUZZ["Generative Fuzz Strategy\n• Percentiles (p50 / p95 / p99)"]
-        TOML --> RUN --> PROF & CONG & FUZZ
+    subgraph Engine["2. Analysis & Profiling Engine"]
+        RUN["Scenario Runner & Ingest"]
+        WASMI["Pure-Rust WASM Inspector\n• 64 KiB cap & section diff\n• Entrypoints & host imports"]
+        PROF["Call-Tree Gas Profiler\n• Folded flamegraph stacks\n• Mermaid flowcharts & heatmaps"]
+        FUZZ["Deterministic Seeded Fuzzer\n• min / p50 / p95 / p99 / max"]
+        CONG["Network Congestion Emulator\n• 1x–25x fee surges & contention"]
+        TOML & TKIN --> RUN --> PROF & CONG & FUZZ
+        WASM --> WASMI
     end
 
-    subgraph Economics["3. Storage Economics & Archival"]
-        RENT["StorageRentCalculator"]
-        TIERS["Storage Tiers\n• Persistent\n• Instance\n• Temporary"]
-        PROTO["Protocol Evolution\n• Protocol 20 / 21 / 22 Restorations"]
-        RENT --> TIERS & PROTO
+    subgraph Economics["3. Protocol 20–23 Storage Economics"]
+        RENT["StorageRentCalculator\n• Persistent / Instance / Temp\n• Multi-Entry Portfolios (XLM)\n• TTL Renewal Cadence Optimizer"]
+        WASMI --> RENT
     end
 
-    subgraph Output["4. Reporting & Regression Guard"]
-        DIFF["Gas Regression Guard\n• Baseline vs Current Diff\n• Configurable regression threshold"]
-        HTML["Interactive HTML Report\n(Chart.js visualizations)"]
-        JSON["Machine-Readable JSON"]
-        PROF & CONG & RUN --> DIFF & HTML & JSON
+    subgraph Output["4. CI Gates & Dashboards"]
+        DIFF["Per-Step Regression Gate\n• Markdown PR Comments\n• Side-by-Side HTML Diff"]
+        HIST["History Sparklines & Alerts\n• Commit Δ% & --prune"]
+        RUN & WASMI & RENT --> DIFF & HIST
     end
 
-    subgraph Symbiosis["5. Symbiotic Invariant Synthesis"]
-        TESTKIT["soroban-testkit Property Harness\n(crates/soroban-testkit-core)"]
-        RUN -->|export-testkit| TESTKIT
+    subgraph Symbiosis["5. Bidirectional soroban-testkit Loop"]
+        TESTKIT["soroban-testkit-core\nBudgetGuard & budget.json v1"]
+        RUN -->|export-testkit / budget.json| TESTKIT
     end
 ```
 
@@ -83,13 +84,13 @@ flowchart TD
 | Feature | Description | Primary CLI Subcommand |
 |---|---|---|
 | **Macro Workloads** | Multi-step workflows with native `soroban-testkit` `budget.json` ingestion | `soroban-bench run <scenario.toml> --metrics budget.json` |
-| **WASM Inspection** | Pure-Rust `.wasm` parser checking 64 KiB caps, exports, host imports & rent | `soroban-bench wasm <contract.wasm>` |
-| **Scenario Validator** | Schema & budget sanity check for scenario TOML files | `soroban-bench validate <scenario.toml>` |
+| **WASM Inspection & Diff** | Pure-Rust `.wasm` parser & `wasm-diff` checking 64 KiB caps, exports & rent | `soroban-bench wasm <file.wasm>` / `wasm-diff` |
+| **Scenario Init & Validator** | Scaffold AMM/escrow/token templates & validate scenario TOML files | `soroban-bench init` / `validate <scenario.toml>` |
 | **Deterministic Fuzzing** | Seeded workload distributions (`min` / `p50` / `p95` / `p99` / `max`) | `soroban-bench fuzz <scenario.toml> --samples 500 --seed 42` |
 | **Call-Tree Profiling** | Cross-contract attribution, flamegraph folded stacks & Mermaid diagrams | `soroban-bench profile <scenario.toml> --format folded` |
 | **Network Congestion** | Fee surge multipliers (1x–25x), contention emulation (`text`/`json`/`csv`) | `soroban-bench simulate <scenario.toml>` |
-| **Rent & Portfolios** | Protocol 20–23 rent, archival restoration & multi-entry portfolio forecasts | `soroban-bench rent --portfolio portfolio.toml --protocol 23` |
-| **Per-Step Regression Guard** | Per-case & aggregate regression gating on `budget.json` or bench JSON | `soroban-bench diff --baseline ... --per-step` |
+| **Rent, Portfolios & Optimizer** | Protocol 20–23 rent, multi-entry portfolios & TTL renewal cadence optimizer | `soroban-bench rent --portfolio ...` / `--optimize` |
+| **Per-Step Regression Guard** | Per-case & aggregate regression gating (`text`, `markdown`, `json`, `html`) | `soroban-bench diff --baseline ... --per-step --format html` |
 | **History Sparklines** | Commit-over-commit deltas, Unicode sparklines, spike alerts & `--prune` | `soroban-bench history <scenario> --limit 10` |
 | **Testkit Export** | Exports real `soroban-testkit-core` `BudgetGuard` & `BudgetSnapshot` tests | `soroban-bench export-testkit` |
 
