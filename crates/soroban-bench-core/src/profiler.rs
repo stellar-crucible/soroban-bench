@@ -41,6 +41,62 @@ impl ContractGasNode {
         }
         (self.total_cpu() as f64 / root_total as f64) * 100.0
     }
+
+    /// Export this call tree in Brendan Gregg's flamegraph folded-stack format:
+    /// `RootContract::fn;ChildContract::fn <self_cpu_instructions>`.
+    pub fn to_folded_stacks(&self) -> String {
+        let mut lines = Vec::new();
+        self.collect_folded_stacks(&mut Vec::new(), &mut lines);
+        lines.join("\n")
+    }
+
+    fn collect_folded_stacks(&self, stack: &mut Vec<String>, out: &mut Vec<String>) {
+        stack.push(format!("{}::{}", self.contract_id, self.method));
+        if self.cpu_instructions > 0 || self.children.is_empty() {
+            out.push(format!("{} {}", stack.join(";"), self.cpu_instructions));
+        }
+        for child in &self.children {
+            child.collect_folded_stacks(stack, out);
+        }
+        stack.pop();
+    }
+
+    /// Export this call tree as a GitHub/mdBook-ready Mermaid `flowchart TD` diagram.
+    pub fn to_mermaid(&self) -> String {
+        let total = self.total_cpu();
+        let mut out = String::from("flowchart TD\n");
+        let mut next_id = 0usize;
+        self.emit_mermaid_nodes(None, total, &mut next_id, &mut out);
+        out
+    }
+
+    fn emit_mermaid_nodes(
+        &self,
+        parent_id: Option<usize>,
+        root_total: u64,
+        next_id: &mut usize,
+        out: &mut String,
+    ) {
+        let my_id = *next_id;
+        *next_id += 1;
+
+        let pct = self.attribution_pct(root_total);
+        out.push_str(&format!(
+            "    N{my_id}[\"{}::{}\\n{} CPU ({:.1}%)\"]\n",
+            self.contract_id.replace('"', "'"),
+            self.method.replace('"', "'"),
+            self.cpu_instructions,
+            pct
+        ));
+
+        if let Some(pid) = parent_id {
+            out.push_str(&format!("    N{pid} --> N{my_id}\n"));
+        }
+
+        for child in &self.children {
+            child.emit_mermaid_nodes(Some(my_id), root_total, next_id, out);
+        }
+    }
 }
 
 /// Discovered hot spot or bottleneck in contract execution.

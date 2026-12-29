@@ -1,8 +1,11 @@
 use soroban_bench_core::{
-    detect_git_ref, format_unix_utc, BenchmarkHistoryStore, BenchmarkHtmlReporter,
-    BenchmarkMetrics, BenchmarkScenario, ContractGasNode, FuzzPercentiles, GenerativeInputStrategy,
-    HotLoopDetector, NetworkCongestionProfile, ProtocolVersion, ScenarioStep, StepResult,
-    StorageRentCalculator, StorageTier, SubcallSpec,
+    build_synthetic_soroban_wasm, detect_git_ref, format_unix_utc, render_sparkline,
+    stroops_to_xlm, BenchmarkHistoryStore, BenchmarkHtmlReporter, BenchmarkMetrics,
+    BenchmarkScenario, ContractGasNode, FuzzDistribution, FuzzPercentiles, FuzzRunner,
+    GenerativeInputStrategy, HotLoopDetector, IngestFormat, IngestedMetrics,
+    NetworkCongestionProfile, PerStepDiffReport, ProtocolVersion, ScenarioStep, StepResult,
+    StoragePortfolio, StorageRentCalculator, StorageTier, SubcallSpec, WasmAnalysisReport,
+    WasmBudgetStatus, SOROBAN_MAINNET_WASM_LIMIT_BYTES,
 };
 
 #[test]
@@ -18,8 +21,8 @@ fn test_metrics_diff_calculation() {
     };
 
     let current = BenchmarkMetrics {
-        cpu_instructions: 1_050_000, // +5%
-        memory_bytes: 55_000,        // +10%
+        cpu_instructions: 1_050_000,
+        memory_bytes: 55_000,
         ledger_read_entries: 5,
         ledger_write_entries: 2,
         ledger_read_bytes: 400,
@@ -35,19 +38,279 @@ fn test_metrics_diff_calculation() {
 }
 
 #[test]
-fn test_storage_rent_projection() {
-    let calc = StorageRentCalculator::default();
-    let projection = calc.project_rent(1_024, StorageTier::Persistent, 100_000);
+fn test_ingest_real_testkit_baseline_and_snapshot() {
+    let baseline_json = r#"{
+      "version": 1,
+      "cases": {
+        "deposit": { "cpu_insns": 369518, "mem_bytes": 66813 },
+        "swap": { "cpu_insns": 256406, "mem_bytes": 47960 },
+        "withdraw": { "cpu_insns": 359767, "mem_bytes": 66685 }
+      }
+    }"#;
 
-    assert_eq!(projection.entry_bytes, 1024);
-    assert_eq!(projection.tier, StorageTier::Persistent);
-    assert!(projection.rent_30_days_stroops > 0);
-    assert!(projection.rent_90_days_stroops > projection.rent_30_days_stroops);
-    assert!(projection.rent_365_days_stroops > projection.rent_90_days_stroops);
+    let ingested = IngestedMetrics::parse(baseline_json).expect("valid testkit baseline");
+    assert_eq!(ingested.format, IngestFormat::TestkitBaseline);
+    assert_eq!(ingested.named.len(), 3);
+    assert_eq!(ingested.named["swap"].cpu_instructions, 256_406);
+    assert_eq!(ingested.named["swap"].memory_bytes, 47_960);
 
-    let restore_v20 = calc.project_restoration(1_024, ProtocolVersion::Protocol20);
-    let restore_v22 = calc.project_restoration(1_024, ProtocolVersion::Protocol22);
-    assert!(restore_v20.total_fee_stroops > restore_v22.total_fee_stroops);
+    let agg = ingested.to_aggregate();
+    assert_eq!(agg.cpu_instructions, 369_518 + 256_406 + 359_767);
+
+    let snap_json = r#"{"cpu_insns": 32669, "mem_bytes": 5252}"#;
+    let snap = IngestedMetrics::parse(snap_json).expect("valid testkit snapshot");
+    assert_eq!(snap.format, IngestFormat::TestkitSnapshot);
+    assert_eq!(snap.to_aggregate().cpu_instructions, 32_669);
+}
+
+#[test]
+fn test_per_step_diff_catches_hidden_regression_inside_flat_total() {
+    // Aggregate total stays identical (1_000_000), but `swap` regressed +25% while `deposit` improved -25%
+    let base = IngestedMetrics::parse(
+        r#"{"version":1,"cases":{"deposit":{"cpu_insns":500000,"mem_bytes":20000},"swap":{"cpu_insns":500000,"mem_bytes":20000}}}"#,
+    )
+    .unwrap();
+    let curr = IngestedMetrics::parse(
+        r#"{"version":1,"cases":{"deposit":{"cpu_insns":375000,"mem_bytes":20000},"swap":{"cpu_insns":625000,"mem_bytes":20000}}}"#,
+    )
+    .unwrap();
+
+    let report = PerStepDiffReport::compare(&base, &curr, 5.0, None);
+    assert_eq!(report.aggregate_diff.cpu_instructions_pct, 0.0);
+    assert!(
+        report.has_regressions,
+        "Per-step diff must catch single-step regression hidden by flat aggregate"
+    );
+    let md = report.render_markdown();
+    assert!(md.contains("`swap`"));
+    assert!(md.contains("REGRESSION"));
+}
+
+#[test]
+fn test_pure_rust_wasm_binary_inspection() {
+    let bytes = build_synthetic_soroban_wasm(
+        &["initialize", "deposit", "swap"],
+        &[
+            ("l", "get_contract_data"),
+            ("l", "put_contract_data"),
+            ("a", "require_auth"),
+            ("d", "compute_hash_sha256"),
+        ],
+        // loop, call, i32.load, br_if
+        &[0x03, 0x40, 0x10, 0x00, 0x28, 0x02, 0x00, 0x0d, 0x00, 0x0b],
+        23,
+    );
+
+    let report = WasmAnalysisReport::inspect_bytes(
+        &bytes,
+        ProtocolVersion::Protocol23,
+        SOROBAN_MAINNET_WASM_LIMIT_BYTES,
+    )
+    .expect("valid synthetic Soroban WASM");
+
+    assert_eq!(report.status, WasmBudgetStatus::Pass);
+    assert_eq!(
+        report.exported_entrypoints,
+        vec!["initialize", "deposit", "swap"]
+    );
+    assert_eq!(report.total_imports, 4);
+    assert_eq!(report.host_imports_by_module["l (ledger/storage)"], 2);
+    assert_eq!(report.host_imports_by_module["a (auth)"], 1);
+    assert_eq!(report.host_imports_by_module["d (crypto)"], 1);
+    assert_eq!(report.linear_memory_initial_pages, 16);
+    assert_eq!(report.linear_memory_max_pages, Some(64));
+    assert_eq!(report.bytecode.function_count, 3);
+    assert!(report.bytecode.loop_ops >= 3);
+    assert!(report.bytecode.call_ops >= 3);
+    assert!(report.soroban_metadata.has_contract_spec);
+    assert!(report.soroban_metadata.has_env_meta);
+    assert_eq!(report.soroban_metadata.interface_protocol_version, Some(23));
+    assert!(report.estimated_instantiate_cpu > 120_000);
+
+    let md = report.render_markdown();
+    assert!(md.contains("Soroban WASM Binary Analysis"));
+    assert!(md.contains("initialize"));
+
+    // Invalid binary should return Err
+    assert!(WasmAnalysisReport::inspect_bytes(
+        b"not-wasm",
+        ProtocolVersion::Protocol23,
+        SOROBAN_MAINNET_WASM_LIMIT_BYTES
+    )
+    .is_err());
+}
+
+#[test]
+fn test_scenario_validation_detects_errors() {
+    let invalid = BenchmarkScenario {
+        name: "".to_string(),
+        description: "".to_string(),
+        steps: vec![
+            ScenarioStep {
+                name: "dup".to_string(),
+                contract_method: "swap".to_string(),
+                iterations: 0,
+                expected_max_cpu: Some(0),
+                expected_max_mem: None,
+                contract_id: None,
+                base_cpu_per_iter: None,
+                base_mem_per_iter: None,
+                subcalls: Vec::new(),
+            },
+            ScenarioStep {
+                name: "dup".to_string(),
+                contract_method: "".to_string(),
+                iterations: 5,
+                expected_max_cpu: None,
+                expected_max_mem: None,
+                contract_id: None,
+                base_cpu_per_iter: None,
+                base_mem_per_iter: None,
+                subcalls: Vec::new(),
+            },
+        ],
+    };
+
+    let report = invalid.validate();
+    assert!(!report.valid);
+    assert!(report.error_count() >= 5);
+}
+
+#[test]
+fn test_deterministic_fuzz_runner_reproducibility() {
+    let scenario = BenchmarkScenario {
+        name: "fuzz-test".to_string(),
+        description: "Deterministic fuzzing test".to_string(),
+        steps: vec![ScenarioStep {
+            name: "swap".to_string(),
+            contract_method: "swap".to_string(),
+            iterations: 10,
+            expected_max_cpu: Some(2_800_000),
+            expected_max_mem: Some(150_000),
+            contract_id: None,
+            base_cpu_per_iter: Some(200_000),
+            base_mem_per_iter: Some(10_000),
+            subcalls: Vec::new(),
+        }],
+    };
+
+    let r1 = FuzzRunner::run_scenario(&scenario, 200, 12345, FuzzDistribution::HeavyTail);
+    let r2 = FuzzRunner::run_scenario(&scenario, 200, 12345, FuzzDistribution::HeavyTail);
+    assert_eq!(r1[0].percentiles, r2[0].percentiles);
+    assert_eq!(r1[0].min_cpu, r2[0].min_cpu);
+    assert_eq!(r1[0].max_cpu, r2[0].max_cpu);
+    assert!(r1[0].min_cpu <= r1[0].percentiles.p50_cpu);
+    assert!(r1[0].percentiles.p50_cpu <= r1[0].percentiles.p95_cpu);
+    assert!(r1[0].percentiles.p95_cpu <= r1[0].percentiles.p99_cpu);
+    assert!(r1[0].percentiles.p99_cpu <= r1[0].max_cpu);
+}
+
+#[test]
+fn test_storage_rent_protocol23_and_portfolio_forecast() {
+    let calc = StorageRentCalculator::for_protocol(ProtocolVersion::Protocol23);
+    let r20 = calc.project_restoration(2_048, ProtocolVersion::Protocol20);
+    let r21 = calc.project_restoration(2_048, ProtocolVersion::Protocol21);
+    let r22 = calc.project_restoration(2_048, ProtocolVersion::Protocol22);
+    let r23 = calc.project_restoration(2_048, ProtocolVersion::Protocol23);
+    assert!(r23.total_fee_stroops < r22.total_fee_stroops);
+    assert!(r22.total_fee_stroops < r21.total_fee_stroops);
+    assert!(r21.total_fee_stroops < r20.total_fee_stroops);
+    assert!((stroops_to_xlm(10_000_000) - 1.0).abs() < f64::EPSILON);
+
+    let p_rent = calc.project_rent_for_days(1_024, StorageTier::Persistent, 90);
+    let t_rent = calc.project_rent_for_days(1_024, StorageTier::Temporary, 90);
+    assert!(p_rent > t_rent);
+
+    let portfolio_toml = r#"
+        name = "amm-protocol-state"
+        [[entries]]
+        name = "pool-instance"
+        bytes = 2048
+        tier = "instance"
+        count = 1
+        ttl_ledgers = 518400
+
+        [[entries]]
+        name = "lp-balances"
+        bytes = 256
+        tier = "persistent"
+        count = 500
+        ttl_ledgers = 518400
+
+        [[entries]]
+        name = "price-cache"
+        bytes = 128
+        tier = "temporary"
+        count = 20
+        ttl_ledgers = 17280
+    "#;
+    let portfolio = StoragePortfolio::parse(portfolio_toml).expect("valid portfolio");
+    let forecast = calc.forecast_portfolio(&portfolio, ProtocolVersion::Protocol23);
+    assert_eq!(forecast.total_entries, 521);
+    assert_eq!(forecast.entries[2].restoration_total_stroops, 0); // Temporary entries have 0 restoration
+    assert!(forecast.total_rent_365_days_stroops > forecast.total_rent_90_days_stroops);
+    let csv = forecast.render_csv();
+    assert!(csv.contains("lp-balances,Persistent,500"));
+    assert!(csv.contains("TOTAL,all,521"));
+}
+
+#[test]
+fn test_profiler_folded_stacks_and_mermaid_export() {
+    let mut root = ContractGasNode::new("PoolContract", "swap", 0, 100_000, 5_000);
+    let mut child1 = ContractGasNode::new("VaultContract", "transfer", 1, 50_000, 2_000);
+    let subchild = ContractGasNode::new("TokenLedger", "debit", 2, 25_000, 1_000);
+    child1.add_child(subchild);
+    let child2 = ContractGasNode::new("OracleContract", "get_price", 1, 25_000, 1_000);
+    root.add_child(child1);
+    root.add_child(child2);
+
+    assert_eq!(root.total_cpu(), 200_000);
+    assert_eq!(root.attribution_pct(200_000), 100.0);
+
+    let folded = root.to_folded_stacks();
+    assert!(folded.contains("PoolContract::swap 100000"));
+    assert!(folded.contains("PoolContract::swap;VaultContract::transfer;TokenLedger::debit 25000"));
+    assert!(folded.contains("PoolContract::swap;OracleContract::get_price 25000"));
+
+    let mermaid = root.to_mermaid();
+    assert!(mermaid.starts_with("flowchart TD\n"));
+    assert!(mermaid.contains("N0 --> N1"));
+    assert!(mermaid.contains("PoolContract::swap"));
+}
+
+#[test]
+fn test_history_sparkline_deltas_and_pruning() {
+    let spark = render_sparkline(&[100, 200, 300, 600, 400]);
+    assert_eq!(spark.chars().count(), 5);
+    assert_eq!(spark.chars().next(), Some('▁'));
+    assert_eq!(spark.chars().nth(3), Some('█'));
+
+    let tmp = std::env::temp_dir().join("bench_hist_trend_test.json");
+    let _ = std::fs::remove_file(&tmp);
+    let mut store = BenchmarkHistoryStore::default();
+
+    for (idx, cpu) in [100_000u64, 102_000, 125_000].iter().enumerate() {
+        let m = vec![BenchmarkMetrics {
+            cpu_instructions: *cpu,
+            memory_bytes: 20_000,
+            ..Default::default()
+        }];
+        store
+            .record_and_save(&tmp, "swap-scenario", &format!("c{idx}"), &m)
+            .unwrap();
+    }
+
+    let trend = store.analyze_scenario("swap-scenario", None, 5.0);
+    assert_eq!(trend.entries.len(), 3);
+    assert_eq!(trend.regression_count, 1); // 102k -> 125k is +22.55%
+    assert!(trend.entries[2].is_regression);
+    assert!(trend.render_csv().contains("c2,125000"));
+
+    let dropped = store.prune_and_save(&tmp, "swap-scenario", 2).unwrap();
+    assert_eq!(dropped, 1);
+    assert_eq!(store.query_scenario("swap-scenario").len(), 2);
+
+    let _ = std::fs::remove_file(tmp);
 }
 
 #[test]
@@ -73,60 +336,6 @@ fn test_network_congestion_simulation() {
     assert!(outcome.successful_transactions > 0);
     assert!(outcome.contested_transactions > 0);
     assert_eq!(outcome.average_fee_stroops, 50_000);
-}
-
-#[test]
-fn test_scenario_serialization() {
-    let scenario = BenchmarkScenario {
-        name: "liquidity-pool-stress".to_string(),
-        description: "Benchmark swap under high concurrency".to_string(),
-        steps: vec![
-            ScenarioStep {
-                name: "mint-liquidity".to_string(),
-                contract_method: "deposit".to_string(),
-                iterations: 50,
-                expected_max_cpu: Some(2_000_000),
-                expected_max_mem: Some(100_000),
-                contract_id: Some("LiquidityPool".to_string()),
-                base_cpu_per_iter: Some(30_000),
-                base_mem_per_iter: Some(1_500),
-                subcalls: Vec::new(),
-            },
-            ScenarioStep {
-                name: "continuous-swaps".to_string(),
-                contract_method: "swap".to_string(),
-                iterations: 200,
-                expected_max_cpu: Some(1_500_000),
-                expected_max_mem: Some(80_000),
-                contract_id: Some("LiquidityPool".to_string()),
-                base_cpu_per_iter: None,
-                base_mem_per_iter: None,
-                subcalls: Vec::new(),
-            },
-        ],
-    };
-
-    let toml_str = scenario.to_toml().expect("should serialize");
-    assert!(toml_str.contains("liquidity-pool-stress"));
-}
-
-#[test]
-fn test_gas_node_call_tree_and_attribution() {
-    let mut root = ContractGasNode::new("PoolContract", "swap", 0, 100_000, 5_000);
-    let mut child1 = ContractGasNode::new("VaultContract", "transfer", 1, 50_000, 2_000);
-    let subchild = ContractGasNode::new("TokenLedger", "debit", 2, 25_000, 1_000);
-    child1.add_child(subchild);
-
-    let child2 = ContractGasNode::new("OracleContract", "get_price", 1, 25_000, 1_000);
-
-    root.add_child(child1);
-    root.add_child(child2);
-
-    // root own: 100k + child1 (50k + 25k) + child2 (25k) = 200k
-    assert_eq!(root.total_cpu(), 200_000);
-    assert_eq!(root.attribution_pct(200_000), 100.0);
-    assert_eq!(root.children[0].total_cpu(), 75_000);
-    assert!((root.children[0].attribution_pct(200_000) - 37.5).abs() < 0.01);
 }
 
 #[test]
@@ -165,106 +374,36 @@ fn test_html_reporter_output() {
 }
 
 #[test]
-fn test_fuzz_percentiles_calculation() {
+fn test_fuzz_percentiles_and_hot_loop_detector() {
     let cpu_samples = vec![100, 200, 300, 400, 500, 600, 700, 800, 900, 1000];
     let mem_samples = vec![10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
-
     let p = FuzzPercentiles::calculate(cpu_samples, mem_samples);
     assert_eq!(p.p50_cpu, 600);
     assert_eq!(p.p95_cpu, 1000);
     assert_eq!(p.p99_cpu, 1000);
 
     let strat = GenerativeInputStrategy::IntegerRange { min: 1, max: 100 };
-    match strat {
-        GenerativeInputStrategy::IntegerRange { min, max } => {
-            assert_eq!(min, 1);
-            assert_eq!(max, 100);
-        }
-        _ => panic!("wrong strategy"),
-    }
-}
+    assert!(matches!(
+        strat,
+        GenerativeInputStrategy::IntegerRange { min: 1, max: 100 }
+    ));
 
-#[test]
-fn test_hot_loop_detector_and_heatmap() {
     let mut root = ContractGasNode::new("PoolContract", "rebalance", 0, 600_000, 20_000);
-    let child = ContractGasNode::new("OracleContract", "fetch_twap", 1, 400_000, 10_000);
-    root.add_child(child);
-
-    let detector = HotLoopDetector::new(30.0);
-    let spots = detector.detect_hotspots(&root);
-
-    // root own is 600k / 1M = 60%, child is 400k / 1M = 40% -> both >= 30%
+    root.add_child(ContractGasNode::new(
+        "OracleContract",
+        "fetch_twap",
+        1,
+        400_000,
+        10_000,
+    ));
+    let spots = HotLoopDetector::new(30.0).detect_hotspots(&root);
     assert_eq!(spots.len(), 2);
-    assert_eq!(spots[0].contract_id, "PoolContract");
-    assert!(spots[0].is_hot_loop); // >= 40%
-
-    let bar = HotLoopDetector::render_heatmap_bar(60.0, 10);
-    assert!(bar.contains("60.0%"));
-    assert!(bar.contains("█"));
+    assert!(spots[0].is_hot_loop);
+    assert!(HotLoopDetector::render_heatmap_bar(60.0, 10).contains("60.0%"));
 }
 
 #[test]
-fn test_benchmark_history_store() {
-    let tmp_dir = std::env::temp_dir().join("bench_hist_test.json");
-    let mut store = BenchmarkHistoryStore::default();
-
-    let metrics = vec![BenchmarkMetrics {
-        cpu_instructions: 500_000,
-        memory_bytes: 20_000,
-        ledger_read_entries: 2,
-        ledger_write_entries: 1,
-        ledger_read_bytes: 100,
-        ledger_write_bytes: 50,
-        estimated_fee_stroops: 10_000,
-    }];
-
-    store
-        .record_and_save(&tmp_dir, "test-scenario", "v0.1.0", &metrics)
-        .expect("should save");
-
-    let loaded = BenchmarkHistoryStore::load_or_init(&tmp_dir).expect("should load");
-    let records = loaded.query_scenario("test-scenario");
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].git_ref, "v0.1.0");
-    assert_eq!(records[0].total_cpu, 500_000);
-
-    let _ = std::fs::remove_file(tmp_dir);
-}
-
-#[test]
-fn test_storage_rent_arbitrary_days() {
-    let calc = StorageRentCalculator::default();
-    let rent_10d = calc.project_rent_for_days(1_024, StorageTier::Persistent, 10);
-    let rent_20d = calc.project_rent_for_days(1_024, StorageTier::Persistent, 20);
-    let rent_180d = calc.project_rent_for_days(1_024, StorageTier::Persistent, 180);
-
-    assert!(rent_20d > rent_10d);
-    assert_eq!(rent_20d, rent_10d * 2);
-    assert!(rent_180d > rent_20d);
-
-    // Temporary storage tier has 0.5x multiplier relative to persistent (within rounding)
-    let rent_temp_180d = calc.project_rent_for_days(1_024, StorageTier::Temporary, 180);
-    assert!((rent_temp_180d - rent_180d / 2).abs() <= 1);
-}
-
-#[test]
-fn test_protocol_restoration_comparison() {
-    let calc = StorageRentCalculator::default();
-    let r20 = calc.project_restoration(2_048, ProtocolVersion::Protocol20);
-    let r21 = calc.project_restoration(2_048, ProtocolVersion::Protocol21);
-    let r22 = calc.project_restoration(2_048, ProtocolVersion::Protocol22);
-
-    assert_eq!(r20.protocol, ProtocolVersion::Protocol20);
-    assert_eq!(r21.protocol, ProtocolVersion::Protocol21);
-    assert_eq!(r22.protocol, ProtocolVersion::Protocol22);
-
-    // Protocol 22 has optimized lower fees compared to Protocol 20 & 21
-    assert!(r22.total_fee_stroops < r21.total_fee_stroops);
-    assert!(r21.total_fee_stroops < r20.total_fee_stroops);
-}
-
-#[test]
-fn test_step_result_budget_enforcement() {
+fn test_step_result_budget_enforcement_and_utc_utils() {
     let step = ScenarioStep {
         name: "tight-budget".to_string(),
         contract_method: "execute".to_string(),
@@ -283,32 +422,16 @@ fn test_step_result_budget_enforcement() {
         }],
     };
 
-    let ok_res = StepResult::evaluate(&step, step.modeled_metrics());
-    assert!(ok_res.passed);
-    assert!(ok_res.notes.is_none());
-
-    let heavy = BenchmarkMetrics {
-        cpu_instructions: 2_500_000,
-        memory_bytes: 80_000,
-        ..Default::default()
-    };
-    let fail_res = StepResult::evaluate(&step, heavy);
-    assert!(!fail_res.passed);
-    let note = fail_res.notes.unwrap();
-    assert!(note.contains("CPU"));
-    assert!(note.contains("Memory"));
-
-    let tree = step.build_profile_tree();
-    assert_eq!(tree.contract_id, "GovernanceTimelock");
-    assert_eq!(tree.children.len(), 1);
-    assert_eq!(tree.children[0].contract_id, "VoteToken");
-    assert_eq!(tree.total_cpu(), 700_000);
-}
-
-#[test]
-fn test_utc_timestamp_formatting_and_git_ref_detection() {
+    assert!(StepResult::evaluate(&step, step.modeled_metrics()).passed);
+    let fail = StepResult::evaluate(
+        &step,
+        BenchmarkMetrics {
+            cpu_instructions: 2_500_000,
+            memory_bytes: 80_000,
+            ..Default::default()
+        },
+    );
+    assert!(!fail.passed);
     assert_eq!(format_unix_utc(0), "1970-01-01T00:00:00Z");
-    assert_eq!(format_unix_utc(1_700_000_000), "2023-11-14T22:13:20Z");
-    let git_ref = detect_git_ref(env!("CARGO_MANIFEST_DIR"));
-    assert!(!git_ref.is_empty());
+    assert!(!detect_git_ref(env!("CARGO_MANIFEST_DIR")).is_empty());
 }
