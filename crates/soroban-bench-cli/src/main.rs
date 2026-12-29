@@ -6,7 +6,7 @@ use soroban_bench_core::{
     BenchmarkScenario, ContractGasNode, FuzzDistribution, FuzzRunner, HotLoopDetector,
     IngestedMetrics, NetworkCongestionProfile, PerStepDiffReport, ProtocolVersion, StepResult,
     StoragePortfolio, StorageRentCalculator, StorageTier, ValidationSeverity, WasmAnalysisReport,
-    WasmBudgetStatus, SOROBAN_MAINNET_WASM_LIMIT_BYTES,
+    WasmBudgetStatus, WasmDiffReport, SOROBAN_MAINNET_WASM_LIMIT_BYTES,
 };
 use std::path::PathBuf;
 
@@ -68,6 +68,52 @@ enum Commands {
         /// Do not exit with an error if a step breaches expected_max_cpu or expected_max_mem
         #[arg(long)]
         no_fail_on_budget: bool,
+
+        /// Export step results directly into canonical `soroban-testkit` budget.json v1 format
+        #[arg(long)]
+        export_testkit_baseline: Option<PathBuf>,
+    },
+
+    /// Scaffold starter benchmark scenario and storage portfolio manifests
+    Init {
+        /// Preset template: amm, escrow, or token
+        #[arg(long, default_value = "amm")]
+        template: String,
+
+        /// Destination directory for generated files
+        #[arg(long, default_value = "benchmarks")]
+        dir: PathBuf,
+
+        /// Overwrite existing files if present
+        #[arg(long)]
+        force: bool,
+    },
+
+    /// Compare two compiled Soroban `.wasm` artifacts for binary size, export, import, and rent deltas
+    WasmDiff {
+        /// Baseline `.wasm` artifact
+        #[arg(short, long)]
+        baseline: PathBuf,
+
+        /// Current `.wasm` artifact
+        #[arg(short, long)]
+        current: PathBuf,
+
+        /// Stellar protocol version for code rent delta (20, 21, 22, or 23)
+        #[arg(long, default_value_t = 23)]
+        protocol: u32,
+
+        /// Maximum allowed byte growth before failing CI
+        #[arg(long)]
+        max_growth_bytes: Option<usize>,
+
+        /// Maximum absolute binary size in bytes (Mainnet default: 65536)
+        #[arg(long, default_value_t = SOROBAN_MAINNET_WASM_LIMIT_BYTES)]
+        max_bytes: usize,
+
+        /// Output format (text, markdown, or json)
+        #[arg(long, default_value = "text")]
+        format: String,
     },
 
     /// Validate a scenario TOML file for schema completeness and budget sanity
@@ -182,6 +228,18 @@ enum Commands {
         #[arg(long)]
         portfolio: Option<PathBuf>,
 
+        /// Compare TTL renewal cadences (7d..365d) and recommend the lowest-cost schedule
+        #[arg(long)]
+        optimize: bool,
+
+        /// Planning horizon in days when `--optimize` is enabled
+        #[arg(long, default_value_t = 365)]
+        horizon_days: u32,
+
+        /// Estimated base transaction fee per renewal in stroops (used with `--optimize`)
+        #[arg(long, default_value_t = 10_000)]
+        tx_fee: i64,
+
         /// Output format (text, json, or csv)
         #[arg(long, default_value = "text")]
         format: String,
@@ -201,7 +259,7 @@ enum Commands {
         #[arg(short, long, default_value_t = 5.0)]
         threshold: f64,
 
-        /// Output format (text, markdown, or json)
+        /// Output format (text, markdown, json, or html)
         #[arg(long, default_value = "text")]
         format: String,
 
@@ -296,6 +354,187 @@ fn main() -> Result<()> {
 
 fn run_cli(cli: Cli) -> Result<()> {
     match cli.command {
+        Commands::Init {
+            template,
+            dir,
+            force,
+        } => {
+            std::fs::create_dir_all(&dir)?;
+            let scenario_path = dir.join("scenario.toml");
+            let portfolio_path = dir.join("storage_portfolio.toml");
+            if !force && (scenario_path.exists() || portfolio_path.exists()) {
+                anyhow::bail!(
+                    "Scaffold files already exist in `{}`. Pass `--force` to overwrite.",
+                    dir.display()
+                );
+            }
+
+            let scenario_toml = match template.to_lowercase().as_str() {
+                "escrow" => {
+                    "\
+name = \"milestone-escrow-bench\"
+description = \"Milestone escrow lifecycle benchmark\"
+
+[[steps]]
+name = \"initialize-escrow\"
+contract_id = \"EscrowContract\"
+contract_method = \"initialize\"
+iterations = 5
+base_cpu_per_iter = 180000
+base_mem_per_iter = 9000
+expected_max_cpu = 1500000
+expected_max_mem = 80000
+
+[[steps]]
+name = \"approve-milestone\"
+contract_id = \"EscrowContract\"
+contract_method = \"approve_milestone\"
+iterations = 25
+base_cpu_per_iter = 260000
+base_mem_per_iter = 14000
+expected_max_cpu = 8000000
+expected_max_mem = 450000
+"
+                }
+                "token" => {
+                    "\
+name = \"sep41-token-bench\"
+description = \"SEP-41 token mint, transfer, and burn workload\"
+
+[[steps]]
+name = \"mint-supply\"
+contract_id = \"TokenContract\"
+contract_method = \"mint\"
+iterations = 20
+base_cpu_per_iter = 160000
+base_mem_per_iter = 8000
+expected_max_cpu = 4500000
+expected_max_mem = 250000
+
+[[steps]]
+name = \"transfer-batch\"
+contract_id = \"TokenContract\"
+contract_method = \"transfer\"
+iterations = 100
+base_cpu_per_iter = 190000
+base_mem_per_iter = 9500
+expected_max_cpu = 25000000
+expected_max_mem = 1200000
+"
+                }
+                _ => {
+                    "\
+name = \"amm-liquidity-bench\"
+description = \"Constant-product AMM deposit, swap, and withdraw workload\"
+
+[[steps]]
+name = \"deposit-liquidity\"
+contract_id = \"ConstantProductPool\"
+contract_method = \"deposit\"
+iterations = 20
+base_cpu_per_iter = 350000
+base_mem_per_iter = 65000
+expected_max_cpu = 9000000
+expected_max_mem = 1600000
+
+[[steps]]
+name = \"swap-exact-in\"
+contract_id = \"ConstantProductPool\"
+contract_method = \"swap\"
+iterations = 50
+base_cpu_per_iter = 260000
+base_mem_per_iter = 48000
+expected_max_cpu = 16000000
+expected_max_mem = 3000000
+"
+                }
+            };
+
+            let portfolio_toml = "\
+name = \"contract-storage-portfolio\"
+
+[[entries]]
+name = \"instance-config\"
+bytes = 2048
+tier = \"instance\"
+count = 1
+ttl_ledgers = 518400
+
+[[entries]]
+name = \"user-balances\"
+bytes = 256
+tier = \"persistent\"
+count = 500
+ttl_ledgers = 518400
+";
+
+            std::fs::write(&scenario_path, scenario_toml)?;
+            std::fs::write(&portfolio_path, portfolio_toml)?;
+            println!(
+                "{}",
+                format!(
+                    "✔ Scaffolded `{}` and `{}` (template: {})",
+                    scenario_path.display(),
+                    portfolio_path.display(),
+                    template
+                )
+                .green()
+                .bold()
+            );
+        }
+
+        Commands::WasmDiff {
+            baseline,
+            current,
+            protocol,
+            max_growth_bytes,
+            max_bytes,
+            format,
+        } => {
+            let proto = parse_protocol(protocol);
+            let base_rep = WasmAnalysisReport::inspect_file(&baseline, proto, max_bytes)?;
+            let curr_rep = WasmAnalysisReport::inspect_file(&current, proto, max_bytes)?;
+            let diff = WasmDiffReport::compare(&base_rep, &curr_rep, max_growth_bytes);
+
+            match format.to_lowercase().as_str() {
+                "json" => println!("{}", serde_json::to_string_pretty(&diff)?),
+                "markdown" | "md" => println!("{}", diff.render_markdown()),
+                _ => {
+                    println!("{}", "=== Soroban WASM Build Diff ===".bold().cyan());
+                    println!(
+                        "  Binary Size:      {} B -> {} B ({:+} B, {:+.2}%)",
+                        diff.baseline_size_bytes,
+                        diff.current_size_bytes,
+                        diff.size_delta_bytes,
+                        diff.size_delta_pct
+                    );
+                    println!(
+                        "  Limit Utilization: {:.1}% of {} B",
+                        diff.current_utilization_pct, diff.limit_bytes
+                    );
+                    println!("  Instantiate CPU:  {:+} insns", diff.instantiate_cpu_delta);
+                    println!(
+                        "  365d Code Rent:   {:+} stroops",
+                        diff.rent_365d_delta_stroops
+                    );
+                    if !diff.added_exports.is_empty() {
+                        println!("  Added Exports:    {}", diff.added_exports.join(", "));
+                    }
+                    if !diff.removed_exports.is_empty() {
+                        println!("  Removed Exports:  {}", diff.removed_exports.join(", "));
+                    }
+                }
+            }
+
+            if diff.exceeds_growth_limit {
+                anyhow::bail!(
+                    "WASM binary growth ({:+} B, total {} B) breached limit.",
+                    diff.size_delta_bytes,
+                    diff.current_size_bytes
+                );
+            }
+        }
+
         Commands::Validate { scenario, format } => {
             let content = std::fs::read_to_string(&scenario)?;
             let sc = BenchmarkScenario::from_toml(&content)?;
@@ -488,10 +727,84 @@ fn run_cli(cli: Cli) -> Result<()> {
             days,
             protocol,
             portfolio,
+            optimize,
+            horizon_days,
+            tx_fee,
             format,
         } => {
             let proto_ver = parse_protocol(protocol);
             let calc = StorageRentCalculator::for_protocol(proto_ver);
+
+            if optimize {
+                let storage_tier = match tier.to_lowercase().as_str() {
+                    "instance" => StorageTier::Instance,
+                    "temporary" => StorageTier::Temporary,
+                    _ => StorageTier::Persistent,
+                };
+                let opt = calc.optimize_renewal_cadence(
+                    bytes,
+                    storage_tier,
+                    proto_ver,
+                    horizon_days,
+                    tx_fee,
+                );
+                match format.to_lowercase().as_str() {
+                    "json" => println!("{}", serde_json::to_string_pretty(&opt)?),
+                    "csv" => {
+                        println!("interval_days,renewals,rent_stroops,tx_fees_stroops,total_cost_stroops");
+                        for o in &opt.options {
+                            println!(
+                                "{},{},{},{},{}",
+                                o.interval_days,
+                                o.renewals_per_horizon,
+                                o.rent_stroops,
+                                o.tx_fees_stroops,
+                                o.total_cost_stroops
+                            );
+                        }
+                    }
+                    _ => {
+                        println!(
+                            "{}",
+                            format!(
+                                "=== TTL Renewal Cadence Optimizer ({} B {:?}, {:?}, {}d horizon) ===",
+                                opt.entry_bytes, opt.tier, opt.protocol, opt.horizon_days
+                            )
+                            .bold()
+                            .cyan()
+                        );
+                        println!(
+                            "  Recommended Interval: Every {} days ({} stroops / {:.6} XLM, saves {:.1}% vs frequent renewal)\n",
+                            opt.recommended_interval_days.to_string().green().bold(),
+                            opt.recommended_total_stroops,
+                            stroops_to_xlm(opt.recommended_total_stroops),
+                            opt.savings_vs_frequent_pct
+                        );
+                        println!(
+                            "  {:<12} {:<10} {:<14} {:<14} {:<14}",
+                            "INTERVAL", "RENEWALS", "RENT (STR)", "TX FEES (STR)", "TOTAL (STR)"
+                        );
+                        println!("  {}", "-".repeat(66));
+                        for o in &opt.options {
+                            let mark = if o.interval_days == opt.recommended_interval_days {
+                                " <-- OPTIMAL"
+                            } else {
+                                ""
+                            };
+                            println!(
+                                "  {:<12} {:<10} {:<14} {:<14} {}{}",
+                                format!("{}d", o.interval_days),
+                                o.renewals_per_horizon,
+                                o.rent_stroops,
+                                o.tx_fees_stroops,
+                                o.total_cost_stroops,
+                                mark.green().bold()
+                            );
+                        }
+                    }
+                }
+                return Ok(());
+            }
 
             if let Some(portfolio_path) = portfolio {
                 let raw = std::fs::read_to_string(&portfolio_path)?;
@@ -656,6 +969,7 @@ fn run_cli(cli: Cli) -> Result<()> {
             record,
             history,
             no_fail_on_budget,
+            export_testkit_baseline,
         } => {
             let content = std::fs::read_to_string(&scenario)?;
             let sc = BenchmarkScenario::from_toml(&content)?;
@@ -753,6 +1067,20 @@ fn run_cli(cli: Cli) -> Result<()> {
                 println!(
                     "✔ Benchmark results saved to: {}",
                     out_path.display().to_string().bold()
+                );
+            }
+
+            if let Some(tk_path) = export_testkit_baseline {
+                let dataset = IngestedMetrics::from_scenario_run(&sc, &all_metrics);
+                if let Some(parent) = tk_path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                }
+                std::fs::write(&tk_path, dataset.to_testkit_baseline_json())?;
+                println!(
+                    "✔ Exported soroban-testkit budget.json baseline to: {}",
+                    tk_path.display().to_string().bold()
                 );
             }
 
@@ -977,7 +1305,7 @@ fn run_cli(cli: Cli) -> Result<()> {
                 None
             };
 
-            if per_step {
+            if per_step || format.eq_ignore_ascii_case("html") {
                 let report = PerStepDiffReport::compare(
                     &b_ingested,
                     &c_ingested,
@@ -988,6 +1316,7 @@ fn run_cli(cli: Cli) -> Result<()> {
                 match format.to_lowercase().as_str() {
                     "json" => println!("{}", serde_json::to_string_pretty(&report)?),
                     "markdown" | "pr-comment" => println!("{}", report.render_markdown()),
+                    "html" => println!("{}", BenchmarkHtmlReporter::render_diff(&report)),
                     _ => {
                         println!(
                             "{}",
@@ -1610,5 +1939,100 @@ mod tests {
         assert!(code.contains("BudgetGuard::new"));
         assert!(code.contains("BudgetSnapshot::capture(&env.cost_estimate().budget())"));
         let _ = std::fs::remove_file(out);
+    }
+
+    #[test]
+    fn test_cli_init_scaffolds_valid_templates() {
+        for tmpl in ["amm", "escrow", "token"] {
+            let dir = std::env::temp_dir().join(format!("soroban_bench_init_{tmpl}"));
+            let _ = std::fs::remove_dir_all(&dir);
+
+            let cli = Cli::try_parse_from([
+                "soroban-bench",
+                "init",
+                "--template",
+                tmpl,
+                "--dir",
+                dir.to_str().unwrap(),
+            ])
+            .unwrap();
+            run_cli(cli).unwrap_or_else(|e| panic!("init {tmpl} should succeed: {e}"));
+
+            let sc_raw = std::fs::read_to_string(dir.join("scenario.toml")).unwrap();
+            let sc = BenchmarkScenario::from_toml(&sc_raw).unwrap();
+            assert!(sc.validate().valid, "template {tmpl} must pass validate()");
+
+            let port_raw = std::fs::read_to_string(dir.join("storage_portfolio.toml")).unwrap();
+            StoragePortfolio::parse(&port_raw).expect("scaffolded portfolio must parse");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn test_cli_wasm_diff_and_rent_optimize_and_html_diff() {
+        let old_p = std::env::temp_dir().join("soroban_bench_old.wasm");
+        let new_p = std::env::temp_dir().join("soroban_bench_new.wasm");
+        std::fs::write(
+            &old_p,
+            build_synthetic_soroban_wasm(&["swap"], &[("l", "get")], &[0x0b], 23),
+        )
+        .unwrap();
+        std::fs::write(
+            &new_p,
+            build_synthetic_soroban_wasm(
+                &["swap", "flash"],
+                &[("l", "get"), ("a", "auth")],
+                &[0x03, 0x40, 0x10, 0x00, 0x0b],
+                23,
+            ),
+        )
+        .unwrap();
+
+        let cli_wd = Cli::try_parse_from([
+            "soroban-bench",
+            "wasm-diff",
+            "--baseline",
+            old_p.to_str().unwrap(),
+            "--current",
+            new_p.to_str().unwrap(),
+            "--format",
+            "markdown",
+        ])
+        .unwrap();
+        run_cli(cli_wd).expect("wasm-diff should succeed");
+
+        let cli_opt = Cli::try_parse_from([
+            "soroban-bench",
+            "rent",
+            "--bytes",
+            "2048",
+            "--tier",
+            "persistent",
+            "--protocol",
+            "23",
+            "--optimize",
+            "--horizon-days",
+            "365",
+        ])
+        .unwrap();
+        run_cli(cli_opt).expect("rent --optimize should succeed");
+
+        let budget = workspace_root().join("examples/testkit_amm_budget.json");
+        let cli_html = Cli::try_parse_from([
+            "soroban-bench",
+            "diff",
+            "--baseline",
+            budget.to_str().unwrap(),
+            "--current",
+            budget.to_str().unwrap(),
+            "--per-step",
+            "--format",
+            "html",
+        ])
+        .unwrap();
+        run_cli(cli_html).expect("diff --format html should succeed");
+
+        let _ = std::fs::remove_file(old_p);
+        let _ = std::fs::remove_file(new_p);
     }
 }
